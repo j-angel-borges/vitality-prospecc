@@ -1973,7 +1973,7 @@ export const VitalityAdmin: React.FC<Props> = ({ leads, onClose, onUpdateLead, o
           gestCall: code,
           obserCalls: currentObs,
           callHistory: updatedLead.callHistory,
-          estadoCrm: updatedLead.estadoCrm
+          estadoCrm: updatedLead.estadoCrm || target.estadoCrm || 'nuevo'
         }
       }));
       onUpdateLead(updatedLead);
@@ -2055,6 +2055,16 @@ export const VitalityAdmin: React.FC<Props> = ({ leads, onClose, onUpdateLead, o
     onDeleteLead(leadId);
   };
 
+  // Stable lead ordering map so leads maintain their exact position during the session
+  const leadOrderMapRef = useRef<Map<string, number>>(new Map());
+
+  // Ensure every lead has an immutable slot index assigned the very first time it is seen
+  leads.forEach((l) => {
+    if (!leadOrderMapRef.current.has(l.id)) {
+      leadOrderMapRef.current.set(l.id, leadOrderMapRef.current.size);
+    }
+  });
+
   // Leads filtrados por Categoría (Clientes vs Reclutas) y Encargado
   const categoryLeads = React.useMemo(() => {
     return leads.filter(lead => {
@@ -2098,22 +2108,31 @@ export const VitalityAdmin: React.FC<Props> = ({ leads, onClose, onUpdateLead, o
       return [];
     }
     const isPrivileged = userProfile.role === 'superadmin' || userProfile.role === 'ultra_admin';
+    let baseList: LeadData[] = [];
     if (!isPrivileged) {
-      return categoryLeads.filter(lead => {
+      baseList = categoryLeads.filter(lead => {
         const tab = getLeadSheetTab(lead);
         const rep = (lead as any).assignedRep || '';
         return visibleTabs.includes(tab) || rep === userProfile.displayName || rep === userProfile.assignedRepName;
       });
+    } else {
+      baseList = categoryLeads.filter(lead => {
+        const tab = getLeadSheetTab(lead);
+        if (selectedRep === 'Ric' || selectedRep === 'Ricfel') {
+          return visibleTabs.includes(tab);
+        }
+        if (selectedRep === 'Jose Angel' || selectedRep === 'Jangel') {
+          return visibleTabs.includes(tab);
+        }
+        return true;
+      });
     }
-    return categoryLeads.filter(lead => {
-      const tab = getLeadSheetTab(lead);
-      if (selectedRep === 'Ric' || selectedRep === 'Ricfel') {
-        return visibleTabs.includes(tab);
-      }
-      if (selectedRep === 'Jose Angel' || selectedRep === 'Jangel') {
-        return visibleTabs.includes(tab);
-      }
-      return true;
+
+    // Ordenar de forma fija y determinista para que jamás salte o cambie de posición un lead
+    return [...baseList].sort((a, b) => {
+      const idxA = leadOrderMapRef.current.get(a.id) ?? 999999;
+      const idxB = leadOrderMapRef.current.get(b.id) ?? 999999;
+      return idxA - idxB;
     });
   }, [categoryLeads, selectedRep, visibleTabs, currentUser, userProfile]);
 

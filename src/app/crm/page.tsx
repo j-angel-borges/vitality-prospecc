@@ -40,6 +40,7 @@ export default function CrmPage() {
   }, [currentUser, isAuthLoading]);
 
   const handleUpdateLead = async (updated: LeadData) => {
+    setLeads((prev) => prev.map((l) => (l.id === updated.id ? { ...l, ...updated } : l)));
     try {
       await saveCloudLead(updated);
     } catch (e) {

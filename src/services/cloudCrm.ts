@@ -93,6 +93,33 @@ export async function deleteCloudTab(tabName: string): Promise<string[]> {
   return newTabs;
 }
 
+export function parseLeadDateToMillis(dateVal: any): number {
+  if (!dateVal) return 0;
+  if (typeof dateVal === 'number') return dateVal;
+  if (typeof dateVal.toMillis === 'function') return dateVal.toMillis();
+  if (typeof dateVal.toDate === 'function') return dateVal.toDate().getTime();
+  if (typeof dateVal !== 'string') return 0;
+
+  const parsed = Date.parse(dateVal);
+  if (!isNaN(parsed)) return parsed;
+
+  const match = dateVal.match(/^(\d{1,2})\/(\d{1,2})\/(\d{2,4})(?:\s+(\d{1,2}):(\d{2})(am|pm)?)?$/i);
+  if (match) {
+    const day = parseInt(match[1], 10);
+    const month = parseInt(match[2], 10) - 1;
+    let year = parseInt(match[3], 10);
+    if (year < 100) year += 2000;
+    let hours = match[4] ? parseInt(match[4], 10) : 0;
+    const minutes = match[5] ? parseInt(match[5], 10) : 0;
+    const ampm = match[6]?.toLowerCase();
+    if (ampm === 'pm' && hours < 12) hours += 12;
+    if (ampm === 'am' && hours === 12) hours = 0;
+    const d = new Date(year, month, day, hours, minutes);
+    if (!isNaN(d.getTime())) return d.getTime();
+  }
+  return 0;
+}
+
 export function subscribeToCloudLeads(callback: (leads: LeadData[]) => void): () => void {
   const q = fsQuery(fsCollection(firestoreDb, LEADS_COLLECTION));
   return fsOnSnapshot(
@@ -103,7 +130,7 @@ export function subscribeToCloudLeads(callback: (leads: LeadData[]) => void): ()
         const data = d.data();
         cloudList.push({
           id: d.id,
-          timestamp: data.timestamp || data.createdAt?.toDate?.()?.toISOString() || new Date().toISOString(),
+          timestamp: data.timestamp || data.createdAt?.toDate?.()?.toISOString() || '',
           nivelPreocupacion: data.nivelPreocupacion || '',
           conocimientoDano: data.conocimientoDano || data.pollutionAwareness || '',
           edadHijos: data.edadHijos || '',
@@ -131,6 +158,23 @@ export function subscribeToCloudLeads(callback: (leads: LeadData[]) => void): ()
           clienteFicha: data.clienteFicha || undefined
         });
       });
+
+      // Stably sort cloudList deterministically so Firestore updates or queries never rearrange rows
+      cloudList.sort((a, b) => {
+        if ((a as any).rowOrder !== undefined && (b as any).rowOrder !== undefined) {
+          return (a as any).rowOrder - (b as any).rowOrder;
+        }
+        if ((a as any).rowOrder !== undefined) return -1;
+        if ((b as any).rowOrder !== undefined) return 1;
+
+        const timeA = parseLeadDateToMillis(a.timestamp);
+        const timeB = parseLeadDateToMillis(b.timestamp);
+        if (timeA && timeB && timeA !== timeB) {
+          return timeA - timeB;
+        }
+        return a.id.localeCompare(b.id);
+      });
+
       callback(cloudList);
     },
     (err) => {
