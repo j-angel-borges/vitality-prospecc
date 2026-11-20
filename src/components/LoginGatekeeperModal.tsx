@@ -161,7 +161,7 @@ export const LoginGatekeeperModal: React.FC<LoginGatekeeperModalProps> = ({
             </div>
           ) : (
             <form onSubmit={handleLogin}>
-              <div style={{ marginBottom: '18px' }}>
+              <div style={{ marginBottom: '20px' }}>
                 <label
                   style={{
                     display: 'block',
@@ -180,7 +180,7 @@ export const LoginGatekeeperModal: React.FC<LoginGatekeeperModalProps> = ({
                   onChange={(e) => setAdvisorName(e.target.value)}
                   style={{
                     width: '100%',
-                    padding: '11px 14px',
+                    padding: '12px 14px',
                     borderRadius: '10px',
                     border: isDark ? '1.5px solid #334155' : '1.5px solid #CBD5E1',
                     background: isDark ? '#1E293B' : '#F8FAFC',
@@ -192,58 +192,6 @@ export const LoginGatekeeperModal: React.FC<LoginGatekeeperModalProps> = ({
                     boxSizing: 'border-box'
                   }}
                 />
-
-                {/* Quick Selection Chips */}
-                <div style={{ display: 'flex', gap: '8px', marginTop: '10px', flexWrap: 'wrap' }}>
-                  <button
-                    type="button"
-                    onClick={() => setAdvisorName('Ric')}
-                    style={{
-                      padding: '5px 12px',
-                      borderRadius: '8px',
-                      border: isDark ? '1px solid #334155' : '1px solid #E2E8F0',
-                      background: (advisorName === 'Ric' || advisorName === 'Ricfel') ? (isDark ? 'rgba(124, 58, 237, 0.25)' : '#F5F3FF') : (isDark ? '#1E293B' : '#F1F5F9'),
-                      color: (advisorName === 'Ric' || advisorName === 'Ricfel') ? (isDark ? '#C4B5FD' : '#7C3AED') : (isDark ? '#94A3B8' : '#475569'),
-                      fontSize: '0.78rem',
-                      fontWeight: 700,
-                      cursor: 'pointer',
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: '5px',
-                      transition: 'all 0.15s ease'
-                    }}
-                  >
-                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                      <path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/>
-                      <circle cx="12" cy="7" r="4"/>
-                    </svg>
-                    <span>Ric</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setAdvisorName('Jangel')}
-                    style={{
-                      padding: '5px 12px',
-                      borderRadius: '8px',
-                      border: isDark ? '1px solid #334155' : '1px solid #E2E8F0',
-                      background: advisorName === 'Jangel' ? (isDark ? 'rgba(59, 130, 246, 0.25)' : '#EFF6FF') : (isDark ? '#1E293B' : '#F1F5F9'),
-                      color: advisorName === 'Jangel' ? (isDark ? '#93C5FD' : '#004D99') : (isDark ? '#94A3B8' : '#475569'),
-                      fontSize: '0.78rem',
-                      fontWeight: 700,
-                      cursor: 'pointer',
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: '5px',
-                      transition: 'all 0.15s ease'
-                    }}
-                  >
-                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                      <path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/>
-                      <circle cx="12" cy="7" r="4"/>
-                    </svg>
-                    <span>Jangel</span>
-                  </button>
-                </div>
               </div>
 
               {errorMsg && (
