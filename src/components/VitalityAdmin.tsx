@@ -2083,17 +2083,27 @@ export const VitalityAdmin: React.FC<Props> = ({ leads, onClose, onUpdateLead, o
     if (leadCategoryView === 'reclutas') {
       return DEFAULT_REC_TABS;
     }
-    // Si no es superadmin ni ultra_admin, restringir a pestañas asignadas o propias (nuevos usuarios empiezan limpios)
-    const isPrivileged = userProfile.role === 'superadmin' || userProfile.role === 'ultra_admin';
+
+    const isUltraAdmin = Boolean(
+      userProfile.role === 'ultra_admin' ||
+      currentUser.email === 'mipropiadinastia@gmail.com'
+    );
+    const isPrivileged = userProfile.role === 'superadmin' || isUltraAdmin;
+
     if (!isPrivileged) {
       const myTabs = userProfile.assignedTabs && userProfile.assignedTabs.length > 0
         ? userProfile.assignedTabs
         : sheetTabs.filter(tab => tab.toLowerCase().includes(userProfile.displayName?.toLowerCase() || '___'));
-      return myTabs.includes('simul') ? myTabs : [...myTabs, 'simul'];
+      return myTabs.filter(tab => tab !== 'simul');
     }
+
     return sheetTabs.filter(tab => {
+      // Exclusivo de Ultra Admin (mipropiadinastia@gmail.com)
+      if (tab === 'simul') {
+        return isUltraAdmin;
+      }
       if (selectedRep === 'Ric' || selectedRep === 'Ricfel') {
-        return tab === 'Mod Avcn (R)' || tab === 'Clientes' || tab.toLowerCase().includes('ric') || tab === 'simul';
+        return tab === 'Mod Avcn (R)' || tab === 'Clientes' || tab.toLowerCase().includes('ric');
       }
       if (selectedRep === 'Jose Angel' || selectedRep === 'Jangel') {
         return tab !== 'Mod Avcn (R)' && tab !== 'Clientes' && !tab.toLowerCase().includes('ric');
@@ -2107,22 +2117,31 @@ export const VitalityAdmin: React.FC<Props> = ({ leads, onClose, onUpdateLead, o
     if (!currentUser || !userProfile) {
       return [];
     }
-    const isPrivileged = userProfile.role === 'superadmin' || userProfile.role === 'ultra_admin';
+    const isUltraAdmin = Boolean(
+      userProfile.role === 'ultra_admin' ||
+      currentUser.email === 'mipropiadinastia@gmail.com'
+    );
+    const isPrivileged = userProfile.role === 'superadmin' || isUltraAdmin;
+
     let baseList: LeadData[] = [];
     if (!isPrivileged) {
       baseList = categoryLeads.filter(lead => {
         const tab = getLeadSheetTab(lead);
+        if (tab === 'simul') return false; // Bloqueado fuera de UltraAdmin
         const rep = (lead as any).assignedRep || '';
-        return visibleTabs.includes(tab) || rep === userProfile.displayName || rep === userProfile.assignedRepName || tab === 'simul';
+        return visibleTabs.includes(tab) || rep === userProfile.displayName || rep === userProfile.assignedRepName;
       });
     } else {
       baseList = categoryLeads.filter(lead => {
         const tab = getLeadSheetTab(lead);
+        if (tab === 'simul') {
+          return isUltraAdmin; // Solo visible para UltraAdmin mipropiadinastia@gmail.com
+        }
         if (selectedRep === 'Ric' || selectedRep === 'Ricfel') {
-          return visibleTabs.includes(tab) || tab === 'simul';
+          return visibleTabs.includes(tab);
         }
         if (selectedRep === 'Jose Angel' || selectedRep === 'Jangel') {
-          return visibleTabs.includes(tab) || tab === 'simul';
+          return visibleTabs.includes(tab);
         }
         return true;
       });
@@ -2174,9 +2193,29 @@ export const VitalityAdmin: React.FC<Props> = ({ leads, onClose, onUpdateLead, o
     return Array.from(vals).sort();
   }, [leads, localEdits, activeTab]);
 
+  // Redirección de seguridad: si activeTab es 'simul' y no es UltraAdmin, volver a Prospecc
+  useEffect(() => {
+    const isUltraAdmin = Boolean(
+      userProfile?.role === 'ultra_admin' ||
+      currentUser?.email === 'mipropiadinastia@gmail.com'
+    );
+    if (activeTab === 'simul' && !isUltraAdmin) {
+      setActiveTab('Prospecc');
+    }
+  }, [activeTab, userProfile, currentUser]);
+
   // Filtrado de leads por pestaña activa + búsqueda + filtros de columna (Google Sheets style)
   const filteredLeads = repLeads.filter(lead => {
     const leadTab = getLeadSheetTab(lead);
+
+    // La pestaña 'simul' es exclusiva de Ultra Admin (mipropiadinastia@gmail.com)
+    const isUltraAdmin = Boolean(
+      userProfile?.role === 'ultra_admin' ||
+      currentUser?.email === 'mipropiadinastia@gmail.com'
+    );
+    if (leadTab === 'simul' && !isUltraAdmin) {
+      return false;
+    }
 
     // Filtrar por pestaña activa (a menos que sea '__ALL__')
     if (activeTab !== '__ALL__' && leadTab !== activeTab) {

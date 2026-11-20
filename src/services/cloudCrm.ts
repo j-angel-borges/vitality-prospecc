@@ -21,13 +21,10 @@ export function subscribeToCloudTabs(callback: (tabs: string[]) => void): () => 
       if (snap.exists()) {
         const data = snap.data();
         if (Array.isArray(data.sheetTabs) && data.sheetTabs.length > 0) {
-          const cloudTabs = data.sheetTabs.includes('simul')
-            ? data.sheetTabs
-            : [data.sheetTabs[0] || 'Prospecc', 'simul', ...data.sheetTabs.slice(1)];
           try {
-            localStorage.setItem(LS_SHEET_TABS, JSON.stringify(cloudTabs));
+            localStorage.setItem(LS_SHEET_TABS, JSON.stringify(data.sheetTabs));
           } catch (e) {}
-          callback(cloudTabs);
+          callback(data.sheetTabs);
           return;
         }
       }
