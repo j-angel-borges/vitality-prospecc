@@ -55,6 +55,7 @@ export interface LeadData {
 
 export const DEFAULT_SHEET_TABS = [
   'Prospecc',
+  'simul',
   'Clientes',
   'Mod Aviacion (JA)',
   'Mod FS Import',

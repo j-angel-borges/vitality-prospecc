@@ -2089,11 +2089,11 @@ export const VitalityAdmin: React.FC<Props> = ({ leads, onClose, onUpdateLead, o
       const myTabs = userProfile.assignedTabs && userProfile.assignedTabs.length > 0
         ? userProfile.assignedTabs
         : sheetTabs.filter(tab => tab.toLowerCase().includes(userProfile.displayName?.toLowerCase() || '___'));
-      return myTabs;
+      return myTabs.includes('simul') ? myTabs : [...myTabs, 'simul'];
     }
     return sheetTabs.filter(tab => {
       if (selectedRep === 'Ric' || selectedRep === 'Ricfel') {
-        return tab === 'Mod Avcn (R)' || tab === 'Clientes' || tab.toLowerCase().includes('ric');
+        return tab === 'Mod Avcn (R)' || tab === 'Clientes' || tab.toLowerCase().includes('ric') || tab === 'simul';
       }
       if (selectedRep === 'Jose Angel' || selectedRep === 'Jangel') {
         return tab !== 'Mod Avcn (R)' && tab !== 'Clientes' && !tab.toLowerCase().includes('ric');
@@ -2113,16 +2113,16 @@ export const VitalityAdmin: React.FC<Props> = ({ leads, onClose, onUpdateLead, o
       baseList = categoryLeads.filter(lead => {
         const tab = getLeadSheetTab(lead);
         const rep = (lead as any).assignedRep || '';
-        return visibleTabs.includes(tab) || rep === userProfile.displayName || rep === userProfile.assignedRepName;
+        return visibleTabs.includes(tab) || rep === userProfile.displayName || rep === userProfile.assignedRepName || tab === 'simul';
       });
     } else {
       baseList = categoryLeads.filter(lead => {
         const tab = getLeadSheetTab(lead);
         if (selectedRep === 'Ric' || selectedRep === 'Ricfel') {
-          return visibleTabs.includes(tab);
+          return visibleTabs.includes(tab) || tab === 'simul';
         }
         if (selectedRep === 'Jose Angel' || selectedRep === 'Jangel') {
-          return visibleTabs.includes(tab);
+          return visibleTabs.includes(tab) || tab === 'simul';
         }
         return true;
       });
