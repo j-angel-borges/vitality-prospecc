@@ -8,7 +8,6 @@ import { CrmUserProfile, getAllCrmUsers, getStoredAccessToken } from '@/services
 import { useAuth } from '@/context/AuthContext';
 import { LoginGatekeeperModal } from '@/components/LoginGatekeeperModal';
 import { collection, addDoc, serverTimestamp } from 'firebase/firestore';
-import { FloatingHubHomeButton } from '@/components/FloatingHubHomeButton';
 
 export const FormDemoView: React.FC = () => {
   const { currentUser, userProfile, isAuthLoading, loginWithGoogle } = useAuth();
@@ -190,8 +189,8 @@ export const FormDemoView: React.FC = () => {
 
   return (
     <div className="min-h-[100dvh] w-full bg-[#F8FAFC] text-slate-800 flex flex-col overflow-x-hidden">
-      {/* Top Bar with Safe-Area Clearance for iOS & Android (Light Header) */}
-      <header className="border-b border-slate-200/90 bg-white/80 backdrop-blur-md px-4 sm:px-6 py-3.5 sm:py-4 pt-[max(0.75rem,env(safe-area-inset-top))] pl-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))] flex items-center justify-between sticky top-0 z-40 shadow-xs">
+      {/* Top Bar with Safe-Area Clearance for iOS & Android (Light Header - Solid white to prevent WebKit compositor artifacts) */}
+      <header className="border-b border-slate-200 bg-white px-4 sm:px-6 py-3.5 sm:py-4 pt-[max(0.75rem,env(safe-area-inset-top))] pl-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))] flex items-center justify-between sticky top-0 z-40 shadow-xs">
         <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
           <Link
             href="/"
@@ -228,11 +227,10 @@ export const FormDemoView: React.FC = () => {
 
       {/* Main Content Area (Clean White Card with Mobile Calibration) */}
       <main className="flex-1 max-w-xl w-full mx-auto px-3 sm:px-4 py-3 sm:py-6 pb-[max(1.5rem,env(safe-area-inset-bottom))]">
-        <div className="bg-white border border-slate-200/90 rounded-xl sm:rounded-2xl p-4 sm:p-7 shadow-sm relative overflow-hidden">
-          {/* Subtle Light Ambient Glow */}
-          <div className="absolute -top-24 -right-24 w-64 h-64 bg-blue-100/50 rounded-full blur-3xl pointer-events-none" />
-          <div className="absolute -bottom-24 -left-24 w-64 h-64 bg-amber-100/40 rounded-full blur-3xl pointer-events-none" />
-
+        <div 
+          className="bg-white border border-slate-200/90 rounded-xl sm:rounded-2xl p-4 sm:p-7 shadow-sm relative"
+          style={{ WebkitTransform: 'translateZ(0)', transform: 'translateZ(0)' }}
+        >
           {/* Form Header */}
           <div className="mb-4 text-center sm:text-left">
             <h2 className="text-sm sm:text-lg font-extrabold text-[#002244] tracking-tight">
@@ -482,9 +480,6 @@ export const FormDemoView: React.FC = () => {
           )}
         </div>
       </main>
-
-      {/* Botón flotante circular con logo Vitality que aparece tras 1 segundo para volver al Hub */}
-      <FloatingHubHomeButton position="bottom-right" />
     </div>
   );
 };
