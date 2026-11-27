@@ -8,6 +8,7 @@ import {
   getUserProfile,
   loginWithGoogle as serviceLoginWithGoogle,
   logoutUser as serviceLogoutUser,
+  completeNewUserRegistration,
   handleRedirectAuth
 } from '@/services/authService';
 
@@ -18,6 +19,7 @@ export interface AuthContextType {
   userProfile: CrmUserProfile | null;
   isAuthLoading: boolean;
   loginWithGoogle: (customAdvisorName?: string) => Promise<{ user: User; profile: CrmUserProfile }>;
+  completeUsernameSetup: (chosenName: string) => Promise<CrmUserProfile | null>;
   logout: () => Promise<void>;
   isLoginModalOpen: boolean;
   loginModalReason: string;
@@ -99,11 +101,26 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const result = await serviceLoginWithGoogle(customAdvisorName);
       setCurrentUser(result.user);
       updateCachedProfile(result.profile);
-      setIsLoginModalOpen(false);
+      if (!result.profile.needsUsername) {
+        setIsLoginModalOpen(false);
+      }
       return result;
     } finally {
       setIsAuthLoading(false);
     }
+  };
+
+  const handleCompleteUsernameSetup = async (chosenName: string): Promise<CrmUserProfile | null> => {
+    if (!currentUser || !currentUser.email) return null;
+    const saved = await completeNewUserRegistration(
+      currentUser.uid,
+      currentUser.email,
+      chosenName,
+      currentUser.photoURL
+    );
+    updateCachedProfile(saved);
+    setIsLoginModalOpen(false);
+    return saved;
   };
 
   const handleLogout = async () => {
@@ -137,6 +154,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         userProfile,
         isAuthLoading,
         loginWithGoogle: handleLogin,
+        completeUsernameSetup: handleCompleteUsernameSetup,
         logout: handleLogout,
         isLoginModalOpen,
         loginModalReason,

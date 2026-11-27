@@ -19,6 +19,7 @@ export interface CrmUserProfile {
   assignedRepName?: string; // 'Jose Angel' | 'Ricfel'
   assignedTabs?: string[];
   lastLogin?: any;
+  needsUsername?: boolean;
 }
 
 // Lista de correos con permisos SuperAdmin directos (Dueño / Cuenta Proyecto)
@@ -168,21 +169,38 @@ export async function loginWithGoogle(customAdvisorName?: string): Promise<{ use
       await setDoc(userDocRef, { ...updates, updatedAt: serverTimestamp() }, { merge: true });
     }
   } else {
-    // Crear perfil inicial
+    // Si es un correo nuevo sin nombre elegido y no es un admin predefinido,
+    // no guardar "Asesor Vitality" en Firestore: pedirle que elija su nombre primero.
+    if (!isUltraAdmin && !isJoseAngel && !isRicfel && !cleanCustom) {
+      profile = {
+        uid: user.uid,
+        email: user.email || '',
+        displayName: '',
+        photoURL: user.photoURL || undefined,
+        role: assignedRole,
+        assignedRepName: '',
+        needsUsername: true
+      };
+      return { user, profile, accessToken };
+    }
+
+    // Crear perfil inicial con nombre real elegido o admin predefinido
     profile = {
       uid: user.uid,
       email: user.email || '',
-      displayName: cleanCustom 
-        ? cleanCustom 
-        : (isUltraAdmin 
-          ? 'Ultra Admin (Dinastía)' 
-          : (isJoseAngel ? 'Jangel' : (isRicfel ? 'Ric' : (user.displayName || 'Asesor Comercial')))),
+      displayName: cleanCustom
+        ? cleanCustom
+        : (isUltraAdmin
+          ? 'Ultra Admin (Dinastía)'
+          : (isJoseAngel ? 'Jangel' : 'Ric')),
       photoURL: user.photoURL || undefined,
       role: assignedRole,
-      assignedRepName: assignedRep,
+      assignedRepName: cleanCustom || assignedRep,
       lastLogin: serverTimestamp()
     };
-    await setDoc(userDocRef, profile, { merge: true });
+    if (user.email) {
+      await setDoc(userDocRef, profile, { merge: true });
+    }
   }
 
   return { user, profile, accessToken };
@@ -247,33 +265,37 @@ export async function getUserProfile(uid: string, email?: string | null): Promis
     }
 
     const emailLower = (email || '').toLowerCase();
+    // Si no hay correo electrónico (sesión anónima / sin registro de correo), no registrar usuario en crm_users
+    if (!emailLower) {
+      return null;
+    }
+
     const isUltraAdmin = emailLower === 'mipropiadinastia@gmail.com';
     const isJoseAngel = emailLower.includes('jangelborges');
     const isRicfel = emailLower.includes('r.olaizola') || emailLower.includes('ricfel');
 
-    let assignedRole: UserRole = 'sales_rep';
-    let assignedRep = 'Jangel';
-
-    if (isUltraAdmin) {
-      assignedRole = 'ultra_admin';
-      assignedRep = 'ALL';
-    } else if (isRicfel) {
-      assignedRole = 'superadmin';
-      assignedRep = 'Ric';
-    } else if (isJoseAngel) {
-      assignedRole = 'superadmin';
-      assignedRep = 'Jangel';
-    } else {
-      assignedRole = 'sales_rep';
-      assignedRep = 'Asesor Comercial';
+    // Si es un correo nuevo no registrado en crm_users y no es admin predefinido,
+    // devolver estado pendiente para que elija su nombre de usuario antes de registrarlo
+    if (!isUltraAdmin && !isJoseAngel && !isRicfel) {
+      return {
+        uid,
+        email: email || '',
+        displayName: '',
+        role: 'sales_rep',
+        assignedRepName: '',
+        needsUsername: true
+      };
     }
+
+    const assignedRole: UserRole = isUltraAdmin ? 'ultra_admin' : 'superadmin';
+    const assignedRep = isUltraAdmin ? 'ALL' : (isRicfel ? 'Ric' : 'Jangel');
 
     const defaultProfile: CrmUserProfile = {
       uid,
       email: email || '',
-      displayName: isUltraAdmin 
-        ? 'Ultra Admin (Dinastía)' 
-        : (isJoseAngel ? 'Jangel' : (isRicfel ? 'Ric' : 'Asesor Vitality')),
+      displayName: isUltraAdmin
+        ? 'Ultra Admin (Dinastía)'
+        : (isJoseAngel ? 'Jangel' : 'Ric'),
       role: assignedRole,
       assignedRepName: assignedRep,
       lastLogin: serverTimestamp()
@@ -305,14 +327,43 @@ export async function updateUserProfile(uid: string, updates: Partial<CrmUserPro
 }
 
 /**
- * Obtiene la lista completa de usuarios registrados en el CRM
+ * Completa el registro de un usuario nuevo que inició sesión con correo y eligió su nombre
+ */
+export async function completeNewUserRegistration(
+  uid: string,
+  email: string,
+  chosenName: string,
+  photoURL?: string | null
+): Promise<CrmUserProfile> {
+  const cleanName = chosenName.trim();
+  if (!cleanName) {
+    throw new Error('Debes ingresar un nombre de usuario válido.');
+  }
+  const profile: CrmUserProfile = {
+    uid,
+    email,
+    displayName: cleanName,
+    photoURL: photoURL || undefined,
+    role: 'sales_rep',
+    assignedRepName: cleanName,
+    lastLogin: serverTimestamp()
+  };
+  const userDocRef = doc(db, 'crm_users', uid);
+  await setDoc(userDocRef, profile, { merge: true });
+  return profile;
+}
+
+/**
+ * Obtiene la lista completa de usuarios registrados en el CRM (únicamente con correo y nombre válido)
  */
 export async function getAllCrmUsers(): Promise<CrmUserProfile[]> {
   try {
     const { collection, getDocs } = await import('firebase/firestore');
     const colRef = collection(db, 'crm_users');
     const snap = await getDocs(colRef);
-    return snap.docs.map(d => d.data() as CrmUserProfile);
+    return snap.docs
+      .map(d => d.data() as CrmUserProfile)
+      .filter(u => Boolean(u.email && u.email.trim() && u.displayName && u.displayName.trim()));
   } catch (e) {
     console.warn('Error leyendo crm_users:', e);
     return [];

@@ -2326,7 +2326,7 @@ export const VitalityAdmin: React.FC<Props> = ({ leads, onClose, onUpdateLead, o
 
   const hiddenCount = DEFAULT_COLUMN_KEYS.length - orderedVisibleColumns.length;
   const collapsedCount = hiddenCount;
-  const isAuthGateActive = !currentUser || !userProfile;
+  const isAuthGateActive = !currentUser || !userProfile || Boolean(userProfile.needsUsername);
 
   return (
     <>
@@ -4031,6 +4031,8 @@ export const VitalityAdmin: React.FC<Props> = ({ leads, onClose, onUpdateLead, o
             leads={leads}
             isDark={isDark}
             currentUserEmail={currentUser?.email || undefined}
+            userRole={userProfile?.role}
+            currentUserName={userProfile?.displayName || userProfile?.assignedRepName || undefined}
             onConnectGoogle={handleGoogleLogin}
           />
         </div>

@@ -160,7 +160,9 @@ export const FormDemoView: React.FC = () => {
             end: { dateTime: endDateTime.toISOString() },
             attendees: [
               ...(currentUser?.email ? [{ email: currentUser.email }] : []),
-              { email: 'jangelborges@gmail.com' }
+              { email: 'jangelborges@gmail.com' },
+              { email: 'r.olaizola@gmail.com' },
+              { email: 'mipropiadinastia@gmail.com' }
             ]
           };
 
@@ -287,13 +289,34 @@ export const FormDemoView: React.FC = () => {
                   >
                     <option value="Ric">Ric</option>
                     <option value="Jangel">Jangel</option>
-                    {crmUsers
-                      .filter(u => u.displayName && !['Ric', 'Ricfel', 'Jangel', 'Ricfel Olaizola', 'José Angel Borges', 'Jose Angel'].includes(u.displayName))
-                      .map(u => (
-                        <option key={u.uid} value={u.displayName}>
-                          {u.displayName}
-                        </option>
-                      ))}
+                    {Array.from(
+                      new Map(
+                        crmUsers
+                          .filter(u => {
+                            const name = (u.displayName || '').trim();
+                            const email = (u.email || '').trim();
+                            if (!email || !name) return false;
+                            const excluded = [
+                              'Ric',
+                              'Ricfel',
+                              'Jangel',
+                              'Ricfel Olaizola',
+                              'José Angel Borges',
+                              'Jose Angel',
+                              'Asesor Vitality',
+                              'Asesor Comercial',
+                              'Ultra Admin (Dinastía)',
+                              'Usuario'
+                            ];
+                            return !excluded.some(ex => ex.toLowerCase() === name.toLowerCase());
+                          })
+                          .map(u => [u.displayName.trim().toLowerCase(), u])
+                      ).values()
+                    ).map(u => (
+                      <option key={u.uid} value={u.displayName}>
+                        {u.displayName}
+                      </option>
+                    ))}
                   </select>
                 ) : (
                   <input

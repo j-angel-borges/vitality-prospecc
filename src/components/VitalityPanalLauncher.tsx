@@ -333,8 +333,8 @@ export const VitalityPanalLauncher: React.FC = () => {
         reasonTitle={loginModalReason}
         onClose={closeLoginModal}
         onLoginWithGoogle={async (advisorName) => {
-          await loginWithGoogle(advisorName);
-          if (intendedDestination) {
+          const res = await loginWithGoogle(advisorName);
+          if (intendedDestination && !res?.profile?.needsUsername) {
             router.push(intendedDestination);
           }
         }}

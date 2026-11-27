@@ -9,14 +9,25 @@ import {
   deleteCalendarEvent,
   getCachedCalendarEvents
 } from '@/services/calendarService';
-import { getStoredAccessToken } from '@/services/authService';
+import { getStoredAccessToken, UserRole } from '@/services/authService';
 import { LeadData } from '@/data/leadTypes';
+import { db } from '@/firebase/firebaseClient';
+import { collection, onSnapshot, deleteDoc, doc, updateDoc } from 'firebase/firestore';
 
 interface VitalityCalendarViewProps {
   leads: LeadData[];
   isDark?: boolean;
   onConnectGoogle?: () => void;
   currentUserEmail?: string;
+  userRole?: UserRole;
+  currentUserName?: string;
+}
+
+interface CitaAgendaEvent extends GoogleCalendarEvent {
+  _source?: 'citas_agenda' | 'google';
+  _citaDocId?: string;
+  _asesor?: string;
+  _tipoCita?: 'demo' | 'socio';
 }
 
 const HOURS = Array.from({ length: 15 }, (_, i) => i + 7); // 7:00 AM a 9:00 PM
@@ -30,7 +41,9 @@ export const VitalityCalendarView: React.FC<VitalityCalendarViewProps> = ({
   leads,
   isDark = false,
   onConnectGoogle,
-  currentUserEmail
+  currentUserEmail,
+  userRole,
+  currentUserName
 }) => {
   const [currentWeekStart, setCurrentWeekStart] = useState<Date>(() => {
     const now = new Date();
@@ -42,6 +55,7 @@ export const VitalityCalendarView: React.FC<VitalityCalendarViewProps> = ({
   });
 
   const [events, setEvents] = useState<GoogleCalendarEvent[]>(() => getCachedCalendarEvents());
+  const [citasEvents, setCitasEvents] = useState<CitaAgendaEvent[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
@@ -129,6 +143,80 @@ export const VitalityCalendarView: React.FC<VitalityCalendarViewProps> = ({
     loadEvents();
   }, [currentWeekStart]);
 
+  // Suscripción en tiempo real a 'citas_agenda' (citas agendadas por asesores desde Gestión de Citas)
+  useEffect(() => {
+    const isAdmin = userRole === 'superadmin' || userRole === 'ultra_admin';
+    const colRef = collection(db, 'citas_agenda');
+    const unsub = onSnapshot(
+      colRef,
+      (snap) => {
+        const list: CitaAgendaEvent[] = [];
+        snap.forEach((docSnap) => {
+          const d = docSnap.data();
+          const advisorEmail = (d.asesorEmail || '').toLowerCase();
+          const advisorName = (d.asesor || '').trim();
+
+          // Si no es admin, mostrar únicamente sus propias citas agendadas
+          if (!isAdmin) {
+            const matchesEmail = currentUserEmail && advisorEmail === currentUserEmail.toLowerCase();
+            const matchesName = currentUserName && advisorName.toLowerCase() === currentUserName.toLowerCase();
+            if (!matchesEmail && !matchesName) return;
+          }
+
+          let startIso = d.startIso;
+          let endIso = d.endIso;
+          if (!startIso && d.fecha) {
+            const dt = new Date(`${d.fecha}T${d.hora || '10:00'}`);
+            if (!isNaN(dt.getTime())) {
+              startIso = dt.toISOString();
+              const dur = Number(d.duracionMinutos) || (d.tipoCita === 'socio' ? 30 : 150);
+              endIso = new Date(dt.getTime() + dur * 60000).toISOString();
+            }
+          }
+          if (!startIso || !endIso) return;
+
+          const tipo = d.tipoCita === 'socio' ? 'socio' : 'demo';
+          const summary = tipo === 'demo'
+            ? `🍳 Demo: ${d.cliente || 'Cliente'} (${advisorName || 'Asesor'})`
+            : `🤝 Socio: ${d.cliente || 'Socio'} (${advisorName || 'Asesor'})`;
+
+          list.push({
+            id: `cita_${docSnap.id}`,
+            summary,
+            description: `Tipo: ${tipo.toUpperCase()}\nAsesor: ${advisorName}\nCliente: ${d.cliente || ''}\nCelular: ${d.celular || ''}\nObservaciones: ${d.observaciones || ''}`,
+            location: d.direccion || '',
+            start: { dateTime: startIso },
+            end: { dateTime: endIso },
+            _source: 'citas_agenda',
+            _citaDocId: docSnap.id,
+            _asesor: advisorName,
+            _tipoCita: tipo
+          });
+        });
+        setCitasEvents(list);
+      },
+      (err) => {
+        console.warn('[CalendarView] Error escuchando citas_agenda:', err);
+      }
+    );
+    return () => unsub();
+  }, [userRole, currentUserEmail, currentUserName]);
+
+  // Combinar eventos de Google Calendar + citas de asesores en Firestore (sin duplicar si ya están en Google Calendar)
+  const mergedEvents = useMemo<CitaAgendaEvent[]>(() => {
+    const googleEvs: CitaAgendaEvent[] = events.map(ev => ({ ...ev, _source: 'google' }));
+    const extraCitas = citasEvents.filter(cita => {
+      const citaStartMs = new Date(cita.start.dateTime).getTime();
+      const citaSummaryLower = (cita.summary || '').toLowerCase();
+      return !googleEvs.some(g => {
+        const gStartMs = new Date(g.start.dateTime).getTime();
+        const gSummaryLower = (g.summary || '').toLowerCase();
+        return Math.abs(gStartMs - citaStartMs) < 60000 && gSummaryLower === citaSummaryLower;
+      });
+    });
+    return [...googleEvs, ...extraCitas];
+  }, [events, citasEvents]);
+
   useEffect(() => {
     const handleTokenUpdated = () => {
       console.log('[CalendarView] Token actualizado, recargando eventos...');
@@ -213,15 +301,24 @@ export const VitalityCalendarView: React.FC<VitalityCalendarViewProps> = ({
     }
   };
 
-  const handleDeleteEvent = async (eventId: string, e: React.MouseEvent) => {
+  const handleDeleteEvent = async (ev: CitaAgendaEvent, e: React.MouseEvent) => {
     e.stopPropagation();
+    if (ev._source === 'citas_agenda' && ev._citaDocId) {
+      if (!confirm('¿Deseas eliminar esta cita agendada de la base de datos?')) return;
+      try {
+        await deleteDoc(doc(db, 'citas_agenda', ev._citaDocId));
+      } catch (err: any) {
+        alert(`Error eliminando cita: ${err?.message}`);
+      }
+      return;
+    }
     if (!confirm('¿Deseas eliminar este evento de Google Calendar?')) return;
     const token = getStoredAccessToken();
     if (!token) return;
 
     try {
-      setEvents((prev) => prev.filter((ev) => ev.id !== eventId));
-      await deleteCalendarEvent(token, eventId);
+      setEvents((prev) => prev.filter((item) => item.id !== ev.id));
+      await deleteCalendarEvent(token, ev.id);
     } catch (err: any) {
       alert(`Error eliminando evento: ${err?.message}`);
       loadEvents(true);
@@ -608,7 +705,7 @@ export const VitalityCalendarView: React.FC<VitalityCalendarViewProps> = ({
             const isToday = day.toDateString() === new Date().toDateString();
 
             // Filtrar eventos que caen en este día
-            const dayEvents = events.filter((ev) => {
+            const dayEvents = mergedEvents.filter((ev) => {
               const evDate = new Date(ev.start.dateTime);
               return evDate.toDateString() === day.toDateString();
             });
@@ -649,24 +746,31 @@ export const VitalityCalendarView: React.FC<VitalityCalendarViewProps> = ({
                   const heightPx = Math.max(24, (durationMin * 52) / 60);
 
                   const isBeingMoved = draggedEvent?.event.id === ev.id && draggedEvent.type === 'move';
+                  const isCitaAgenda = ev._source === 'citas_agenda';
 
                   return (
                     <div
                       key={ev.id}
-                      onMouseDown={(e) => handleMouseDownMove(e, ev, dayIndex)}
+                      onMouseDown={(e) => {
+                        if (!isCitaAgenda) handleMouseDownMove(e, ev, dayIndex);
+                      }}
                       style={{
                         position: 'absolute',
                         top: `${topPx}px`,
                         left: '4px',
                         right: '4px',
                         height: `${heightPx}px`,
-                        background: isDark ? 'linear-gradient(135deg, #1E3A8A, #2563EB)' : 'linear-gradient(135deg, #EFF6FF, #DBEAFE)',
-                        borderLeft: '4px solid #2563EB',
-                        border: isDark ? '1px solid #3B82F6' : '1px solid #93C5FD',
+                        background: isCitaAgenda
+                          ? (isDark ? 'linear-gradient(135deg, #4C1D95, #6D28D9)' : 'linear-gradient(135deg, #F5F3FF, #EDE9FE)')
+                          : (isDark ? 'linear-gradient(135deg, #1E3A8A, #2563EB)' : 'linear-gradient(135deg, #EFF6FF, #DBEAFE)'),
+                        borderLeft: isCitaAgenda ? '4px solid #7C3AED' : '4px solid #2563EB',
+                        border: isCitaAgenda
+                          ? (isDark ? '1px solid #8B5CF6' : '1px solid #C4B5FD')
+                          : (isDark ? '1px solid #3B82F6' : '1px solid #93C5FD'),
                         borderLeftWidth: '4px',
                         borderRadius: '6px',
                         padding: '4px 6px',
-                        cursor: 'grab',
+                        cursor: isCitaAgenda ? 'pointer' : 'grab',
                         zIndex: isBeingMoved ? 50 : 5,
                         boxShadow: isBeingMoved ? '0 10px 20px rgba(0,0,0,0.3)' : '0 1px 3px rgba(0,0,0,0.08)',
                         overflow: 'hidden',
@@ -675,14 +779,14 @@ export const VitalityCalendarView: React.FC<VitalityCalendarViewProps> = ({
                         justifyContent: 'space-between',
                         transition: isBeingMoved ? 'none' : 'box-shadow 0.15s ease'
                       }}
-                      title={`${ev.summary}\n${evStart.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} - ${evEnd.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}\nArrastra para mover | Tira del borde inferior para ampliar/reducir`}
+                      title={`${ev.summary}\n${evStart.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} - ${evEnd.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}${ev.location ? `\nDirección: ${ev.location}` : ''}${ev.description ? `\n${ev.description}` : ''}`}
                     >
                       <div>
                         <div
                           style={{
                             fontSize: '0.74rem',
                             fontWeight: 800,
-                            color: isDark ? '#FFFFFF' : '#1E3A8A',
+                            color: isCitaAgenda ? (isDark ? '#FFFFFF' : '#4C1D95') : (isDark ? '#FFFFFF' : '#1E3A8A'),
                             whiteSpace: 'nowrap',
                             overflow: 'hidden',
                             textOverflow: 'ellipsis'
@@ -690,7 +794,7 @@ export const VitalityCalendarView: React.FC<VitalityCalendarViewProps> = ({
                         >
                           {ev.summary}
                         </div>
-                        <div style={{ fontSize: '0.65rem', color: isDark ? '#93C5FD' : '#3B82F6', fontWeight: 600 }}>
+                        <div style={{ fontSize: '0.65rem', color: isCitaAgenda ? (isDark ? '#DDD6FE' : '#6D28D9') : (isDark ? '#93C5FD' : '#3B82F6'), fontWeight: 600 }}>
                           {evStart.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} - {evEnd.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
                         </div>
                       </div>
@@ -698,7 +802,7 @@ export const VitalityCalendarView: React.FC<VitalityCalendarViewProps> = ({
                       {/* Botón eliminar pequeño */}
                       <button
                         type="button"
-                        onClick={(e) => handleDeleteEvent(ev.id, e)}
+                        onClick={(e) => handleDeleteEvent(ev, e)}
                         style={{
                           position: 'absolute',
                           top: '2px',

@@ -1,6 +1,8 @@
 'use client';
 
 import React, { useState } from 'react';
+import { useRouter } from 'next/navigation';
+import { useAuth } from '@/context/AuthContext';
 
 interface LoginGatekeeperModalProps {
   isOpen: boolean;
@@ -19,11 +21,36 @@ export const LoginGatekeeperModal: React.FC<LoginGatekeeperModalProps> = ({
   reasonTitle,
   isDark = false
 }) => {
+  const router = useRouter();
+  const { currentUser, userProfile, completeUsernameSetup, intendedDestination } = useAuth();
   const [advisorName, setAdvisorName] = useState<string>('');
   const [isLoggingIn, setIsLoggingIn] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  if (!isOpen) return null;
+  const needsUsername = Boolean(currentUser && userProfile?.needsUsername);
+
+  if (!isOpen && !needsUsername) return null;
+
+  const handleCompleteUsername = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const clean = advisorName.trim();
+    if (!clean) {
+      setErrorMsg('Por favor elige tu nombre de usuario para continuar.');
+      return;
+    }
+    setIsLoggingIn(true);
+    setErrorMsg(null);
+    try {
+      await completeUsernameSetup(clean);
+      if (intendedDestination) {
+        router.push(intendedDestination);
+      }
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'Error guardando tu nombre de usuario.');
+    } finally {
+      setIsLoggingIn(false);
+    }
+  };
 
   const handleLogin = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
@@ -159,6 +186,87 @@ export const LoginGatekeeperModal: React.FC<LoginGatekeeperModalProps> = ({
                 Verificando sesión activa...
               </p>
             </div>
+          ) : needsUsername ? (
+            <form onSubmit={handleCompleteUsername}>
+              <div style={{ marginBottom: '16px', textAlign: 'center' }}>
+                <p style={{ margin: '0 0 4px', fontSize: '0.92rem', fontWeight: 800, color: isDark ? '#F8FAFC' : '#0F172A' }}>
+                  Primer ingreso detectado
+                </p>
+                <p style={{ margin: 0, fontSize: '0.78rem', color: isDark ? '#94A3B8' : '#64748B' }}>
+                  {currentUser?.email}
+                </p>
+              </div>
+
+              <div style={{ marginBottom: '20px' }}>
+                <label
+                  style={{
+                    display: 'block',
+                    fontSize: '0.84rem',
+                    fontWeight: 700,
+                    marginBottom: '8px',
+                    color: isDark ? '#E2E8F0' : '#1E293B'
+                  }}
+                >
+                  Elige tu nombre de usuario (Asesor): *
+                </label>
+                <input
+                  type="text"
+                  required
+                  autoFocus
+                  placeholder="Ej. Carlos Mendoza"
+                  value={advisorName}
+                  onChange={(e) => setAdvisorName(e.target.value)}
+                  style={{
+                    width: '100%',
+                    padding: '12px 14px',
+                    borderRadius: '10px',
+                    border: isDark ? '1.5px solid #334155' : '1.5px solid #CBD5E1',
+                    background: isDark ? '#1E293B' : '#F8FAFC',
+                    color: isDark ? '#F1F5F9' : '#0F172A',
+                    fontSize: '0.92rem',
+                    outline: 'none',
+                    fontWeight: 600,
+                    boxSizing: 'border-box'
+                  }}
+                />
+              </div>
+
+              {errorMsg && (
+                <div
+                  style={{
+                    padding: '10px 14px',
+                    borderRadius: '8px',
+                    background: '#FEF2F2',
+                    border: '1px solid #FCA5A5',
+                    color: '#B91C1C',
+                    fontSize: '0.8rem',
+                    marginBottom: '16px',
+                    fontWeight: 500
+                  }}
+                >
+                  {errorMsg}
+                </div>
+              )}
+
+              <button
+                type="submit"
+                disabled={isLoggingIn}
+                style={{
+                  width: '100%',
+                  padding: '12px 18px',
+                  borderRadius: '12px',
+                  border: 'none',
+                  background: isLoggingIn ? '#94A3B8' : 'linear-gradient(135deg, #002244 0%, #004D99 100%)',
+                  color: '#FFFFFF',
+                  fontWeight: 700,
+                  fontSize: '0.94rem',
+                  cursor: isLoggingIn ? 'not-allowed' : 'pointer',
+                  boxShadow: '0 4px 12px rgba(0, 77, 153, 0.25)'
+                }}
+              >
+                {isLoggingIn ? 'Guardando...' : 'Confirmar y Entrar'}
+              </button>
+            </form>
           ) : (
             <form onSubmit={handleLogin}>
               <div style={{ marginBottom: '20px' }}>
