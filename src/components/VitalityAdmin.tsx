@@ -2775,21 +2775,21 @@ export const VitalityAdmin: React.FC<Props> = ({ leads, onClose, onUpdateLead, o
               ? (isDark ? '#FBBF24' : '#B45309') 
               : (isDark ? '#94A3B8' : '#64748B'),
             borderRadius: '8px',
-            padding: '5px 10px',
+            padding: '7px 9px',
             fontSize: '0.78rem',
             fontWeight: 700,
             cursor: 'pointer',
             display: 'flex',
             alignItems: 'center',
-            gap: '5px',
+            justifyContent: 'center',
             boxShadow: '0 1px 2px rgba(0,0,0,0.05)',
             transition: 'all 0.2s ease',
             whiteSpace: 'nowrap'
           }}
           title={onlyUnsavedContacts ? 'Mostrando solo contactos no agendados (clic para ver todos)' : 'Filtrar para ver únicamente prospectos que no están en tu agenda'}
+          aria-label={onlyUnsavedContacts ? 'No Agendados' : 'Solo No Agendados'}
         >
           <Icons.ContactUnsaved />
-          <span>{onlyUnsavedContacts ? 'No Agendados' : 'Solo No Agendados'}</span>
         </button>
 
         {/* Active Column Filters Indicator & Reset */}
@@ -2834,17 +2834,19 @@ export const VitalityAdmin: React.FC<Props> = ({ leads, onClose, onUpdateLead, o
               ? `1.5px solid ${selectedLeadIds.length > 0 ? '#059669' : '#334155'}` 
               : `1.5px solid ${selectedLeadIds.length > 0 ? '#6EE7B7' : '#CBD5E1'}`,
             borderRadius: '8px',
-            padding: '7px 11px',
+            padding: '7px 9px',
             fontSize: '0.82rem',
             fontWeight: 700,
             cursor: 'pointer',
             display: 'flex',
             alignItems: 'center',
+            justifyContent: 'center',
             gap: '6px',
             boxShadow: selectedLeadIds.length > 0 ? '0 1px 4px rgba(16,185,129,0.25)' : 'none',
             transition: 'all 0.2s ease'
           }}
           title="Acciones masivas con leads seleccionados (Etapa CRM, Mover a pestaña, Nueva pestaña)"
+          aria-label="Acciones masivas"
         >
           {/* 3 Isometric Cubes SVG Icon */}
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
@@ -2853,7 +2855,6 @@ export const VitalityAdmin: React.FC<Props> = ({ leads, onClose, onUpdateLead, o
             <path d="M12 10.66V19.33" />
             <path d="M4.5 6.33L12 10.66" />
           </svg>
-          <span>Acciones</span>
           {selectedLeadIds.length > 0 && (
             <span
               style={{
