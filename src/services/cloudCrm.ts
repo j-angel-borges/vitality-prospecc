@@ -5,7 +5,6 @@ import {
   LS_SHEET_TABS,
   LS_ACTIVE_SHEET_TAB
 } from '@/data/leadTypes';
-import { SIMUL_LEADS } from '@/data/simulLeads';
 import { db as firestoreDb } from '@/firebase/firebaseClient';
 import { collection as fsCollection, doc as fsDoc, setDoc as fsSetDoc, getDoc as fsGetDoc, deleteDoc as fsDeleteDoc, onSnapshot as fsOnSnapshot, query as fsQuery, serverTimestamp as fsServerTimestamp, updateDoc as fsUpdateDoc } from 'firebase/firestore';
 
@@ -159,12 +158,6 @@ export function subscribeToCloudLeads(callback: (leads: LeadData[]) => void): ()
           clienteFicha: data.clienteFicha || undefined
         });
       });
-
-      // Ensure simul leads are present even if cloud had an empty read or latency
-      const hasSimulInCloud = cloudList.some(l => l.sheetTab === 'simul');
-      if (!hasSimulInCloud && SIMUL_LEADS && SIMUL_LEADS.length > 0) {
-        cloudList.push(...SIMUL_LEADS);
-      }
 
       // Stably sort cloudList deterministically so Firestore updates or queries never rearrange rows
       cloudList.sort((a, b) => {
