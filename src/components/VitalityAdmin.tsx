@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { LeadData, CallLogEntry, DEFAULT_SHEET_TABS, DEFAULT_REC_TABS, LS_ACTIVE_SHEET_TAB, LS_ACTIVE_ADMIN_REP, LS_LEAD_CATEGORY_VIEW } from '@/data/leadTypes';
-export type AdminRep = 'ALL' | 'Jangel' | 'Ric' | 'Ricfel' | 'Jose Angel';
+import { LeadData, CallLogEntry, DEFAULT_SHEET_TABS, DEFAULT_REC_TABS, LS_ACTIVE_SHEET_TAB, LS_ACTIVE_ADMIN_REP, LS_LEAD_CATEGORY_VIEW, AdminRep } from '@/data/leadTypes';
+export type { AdminRep };
 const getSavedSheetTabs = (): string[] => DEFAULT_SHEET_TABS;
 import { db } from '@/firebase/firebaseClient';
 import {
@@ -1482,11 +1482,8 @@ export const VitalityAdmin: React.FC<Props> = ({ leads, onClose, onUpdateLead, o
 
   // Login con Google
   const handleGoogleLogin = async (advisorName?: string) => {
-    setIsAuthLoading(true);
     try {
-      const { user, profile, accessToken } = await loginWithGoogle(advisorName);
-      setCurrentUser(user);
-      setUserProfile(profile);
+      const { profile } = await authLogin(advisorName);
       if (profile?.role === 'superadmin') {
         setSelectedRep('ALL');
       } else if (profile?.assignedRepName) {
@@ -1498,6 +1495,7 @@ export const VitalityAdmin: React.FC<Props> = ({ leads, onClose, onUpdateLead, o
           setActiveTab('Prospecc');
         }
       }
+      const accessToken = getStoredAccessToken();
       if (accessToken) {
         await handleSyncContacts(accessToken, false);
         try {
@@ -1510,17 +1508,13 @@ export const VitalityAdmin: React.FC<Props> = ({ leads, onClose, onUpdateLead, o
       const msg = e?.message || 'Error desconocido al conectar con Google.';
       setAuthErrorModal({ code, message: msg });
       throw e;
-    } finally {
-      setIsAuthLoading(false);
     }
   };
 
   // Logout
   const handleLogout = async () => {
     try {
-      await logoutUser();
-      setCurrentUser(null);
-      setUserProfile(null);
+      await authLogout();
     } catch (e) {
       console.error('Error al cerrar sesión:', e);
     }
@@ -1637,7 +1631,7 @@ export const VitalityAdmin: React.FC<Props> = ({ leads, onClose, onUpdateLead, o
       if (typeof window !== 'undefined' && window.parent && window.parent !== window) {
         window.parent.postMessage(
           {
-            type: 'ZENTRY_CRM_SELECTION',
+            type: 'VITALITY_CRM_SELECTION',
             leadIds: selectedLeadIds,
             selectedLeadIds,
             activeTab
@@ -1734,7 +1728,7 @@ export const VitalityAdmin: React.FC<Props> = ({ leads, onClose, onUpdateLead, o
         });
         window.parent.postMessage(
           {
-            type: 'ZENTRY_CRM_LEADS_SYNC',
+            type: 'VITALITY_CRM_LEADS_SYNC',
             leads: resolvedLeads,
             activeTab,
             sheetTabs
@@ -2417,23 +2411,23 @@ export const VitalityAdmin: React.FC<Props> = ({ leads, onClose, onUpdateLead, o
                     border: isDark ? '1px solid #334155' : '1px solid #CBD5E1',
                     background: isDark ? '#1E293B' : '#FFFFFF',
                     color: isDark ? '#60A5FA' : '#004D99',
-                    borderRadius: '20px',
-                    padding: '3px 7px',
-                    fontSize: '0.75rem',
-                    fontWeight: 700,
+                    borderRadius: '50%',
+                    width: '28px',
+                    height: '28px',
+                    padding: 0,
                     cursor: 'pointer',
                     display: 'flex',
                     alignItems: 'center',
-                    gap: '4px',
+                    justifyContent: 'center',
                     boxShadow: '0 1px 2px rgba(0,0,0,0.05)',
                     transition: 'all 0.2s ease'
                   }}
                   title="Sincronizar contactos"
+                  aria-label="Sincronizar contactos"
                 >
                   <span style={{ display: 'inline-flex', animation: isSyncingContacts ? 'spin 1s linear infinite' : 'none' }}>
                     <Icons.Refresh />
                   </span>
-                  <span style={{ fontSize: '0.72rem', fontWeight: 800 }}>({contactsMap.size})</span>
                 </button>
 
                 {/* Salir */}
@@ -2456,7 +2450,7 @@ export const VitalityAdmin: React.FC<Props> = ({ leads, onClose, onUpdateLead, o
             ) : (
               <button
                 type="button"
-                onClick={handleGoogleLogin}
+                onClick={() => handleGoogleLogin()}
                 disabled={isAuthLoading}
                 style={{
                   background: isDark ? '#1E293B' : '#FFFFFF',
@@ -2480,9 +2474,8 @@ export const VitalityAdmin: React.FC<Props> = ({ leads, onClose, onUpdateLead, o
               </button>
             )}
 
-            {/* Filtro de Asesor (Exclusivo SuperAdmin, sin selector obsoleto) */}
-            {/* Selector de Vista de Asesor / Consolidado (Exclusivo SuperAdmin / UltraAdmin) */}
-            {Boolean(currentUser && (userProfile?.role === 'superadmin' || userProfile?.role === 'ultra_admin')) && (
+            {/* Selector de Vista de Asesor / Consolidado (Exclusivo UltraAdmin) */}
+            {Boolean(currentUser && (userProfile?.role === 'ultra_admin' || currentUser.email === 'mipropiadinastia@gmail.com')) && (
               <div style={{ display: 'flex', alignItems: 'center', gap: '3px', background: isDark ? '#1E293B' : '#F1F5F9', padding: '2px 4px', borderRadius: '16px', border: isDark ? '1px solid #334155' : '1px solid #CBD5E1' }}>
                 <span style={{ fontSize: '0.68rem', fontWeight: 700, color: isDark ? '#94A3B8' : '#64748B', padding: '0 4px' }}>Vista:</span>
                 <button
@@ -3787,7 +3780,7 @@ export const VitalityAdmin: React.FC<Props> = ({ leads, onClose, onUpdateLead, o
                   e.preventDefault();
                   e.dataTransfer.dropEffect = 'move';
                   if (dragOverStage !== stage.key) {
-                    setDragOverStage(stage.key);
+                    setDragOverStage(stage.key || null);
                   }
                 }}
                 onDragLeave={(e) => {
