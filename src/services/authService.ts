@@ -163,8 +163,7 @@ export async function loginWithGoogle(customAdvisorName?: string): Promise<{ use
     console.warn('[Auth] signInWithPopup advertencia:', popupErr?.code, popupErr?.message);
     if (
       popupErr?.code === 'auth/popup-blocked' ||
-      popupErr?.code === 'auth/popup-closed-by-user' ||
-      popupErr?.code === 'auth/cancelled-popup-request'
+      popupErr?.code === 'auth/operation-not-supported-in-this-environment'
     ) {
       try {
         const { signInWithRedirect } = await import('firebase/auth');
