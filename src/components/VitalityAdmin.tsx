@@ -18,6 +18,14 @@ import {
   batchCreateCloudLeads
 } from '@/services/cloudCrm';
 import { TickToolModal } from './TickToolModal';
+import {
+  normalizePeruPhone,
+  subscribeToCampaigns,
+  subscribeToOutbox,
+  WhatsAppCampaign,
+  WhatsAppOutboxItem,
+  CampaignStatus
+} from '@/services/whatsappCampaigns';
 import { VitalityContactsView } from './VitalityContactsView';
 import { WhatsAppAccountModal } from './WhatsAppAccountModal';
 import { VitalityCalendarView } from './VitalityCalendarView';
@@ -63,6 +71,43 @@ const LS_COLUMNS_CONFIG = 'vitality_table_columns_config_v3';
 const LS_COLLAPSED_COLS = 'vitality_admin_collapsed_cols_v2';
 const LS_REC_CUSTOM_TABS = 'vitality_rec_custom_tabs_v1';
 const LS_LOCAL_EDITS = 'vitality_admin_local_edits_v2';
+const LS_EXCLUDED_CAMPAIGNS = 'vitality_crm_excluded_campaigns_v1';
+const LS_CAMPAIGN_PREVIEW_FILTER = 'vitality_crm_campaign_preview_filter_v1';
+
+// ─── Tipos locales compatibles Spread ↔ Campañas (merge-safe con TickToolModal) ─
+export interface ExcludedCampaignFilterEntry {
+  campaignId: string;
+  campaignName: string;
+  leadIds: string[];
+  phones: string[];
+}
+
+export interface CampaignPreviewFilterConfig {
+  applyToSpread: boolean;
+  status: 'all' | 'completed' | 'active' | 'scheduled' | 'paused' | 'cancelled';
+  dateSort: 'desc' | 'asc';
+  sheetTab: string;
+  replyStatus: 'all' | 'replied' | 'not_replied';
+}
+
+export const DEFAULT_CAMPAIGN_PREVIEW_FILTER: CampaignPreviewFilterConfig = {
+  applyToSpread: false,
+  status: 'all',
+  dateSort: 'desc',
+  sheetTab: 'all',
+  replyStatus: 'all'
+};
+
+type TickToolModalSyncProps = React.ComponentProps<typeof TickToolModal> & {
+  excludedCampaignIds?: string[];
+  onToggleExcludeCampaign?: (entry: ExcludedCampaignFilterEntry) => void;
+  onClearExcludedCampaigns?: () => void;
+  campaignPreviewFilter?: CampaignPreviewFilterConfig;
+  onChangeCampaignPreviewFilter?: (next: CampaignPreviewFilterConfig) => void;
+  allowedTabs?: string[];
+};
+
+const SyncedTickToolModal = TickToolModal as React.ComponentType<TickToolModalSyncProps>;
 
 export const DEFAULT_COLUMN_KEYS: ColumnKey[] = [
   'nombreMadre',
@@ -1348,6 +1393,61 @@ export const VitalityAdmin: React.FC<Props> = ({ leads, onClose, onUpdateLead, o
   const [expandAllTexts, setExpandAllTexts] = useState<boolean>(false);
   const [isColMenuOpen, setIsColMenuOpen] = useState<boolean>(false);
 
+  // ── Estado bidireccional Spread ↔ Campañas ─────────────────────────────────
+  const [excludedCampaignEntries, setExcludedCampaignEntries] = useState<ExcludedCampaignFilterEntry[]>(() => {
+    try {
+      const raw = localStorage.getItem(LS_EXCLUDED_CAMPAIGNS);
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  });
+
+  const [campaignPreviewFilter, setCampaignPreviewFilter] = useState<CampaignPreviewFilterConfig>(() => {
+    try {
+      const raw = localStorage.getItem(LS_CAMPAIGN_PREVIEW_FILTER);
+      if (!raw) return DEFAULT_CAMPAIGN_PREVIEW_FILTER;
+      const parsed = JSON.parse(raw);
+      return {
+        ...DEFAULT_CAMPAIGN_PREVIEW_FILTER,
+        ...(parsed && typeof parsed === 'object' ? parsed : {})
+      };
+    } catch {
+      return DEFAULT_CAMPAIGN_PREVIEW_FILTER;
+    }
+  });
+
+  const [isCmpFilterPopoverOpen, setIsCmpFilterPopoverOpen] = useState<boolean>(false);
+  const [liveCampaigns, setLiveCampaigns] = useState<WhatsAppCampaign[]>([]);
+  const [liveOutbox, setLiveOutbox] = useState<WhatsAppOutboxItem[]>([]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(LS_EXCLUDED_CAMPAIGNS, JSON.stringify(excludedCampaignEntries));
+    } catch (e) {
+      console.warn('Error saving excluded campaigns to localStorage', e);
+    }
+  }, [excludedCampaignEntries]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(LS_CAMPAIGN_PREVIEW_FILTER, JSON.stringify(campaignPreviewFilter));
+    } catch (e) {
+      console.warn('Error saving campaign preview filter to localStorage', e);
+    }
+  }, [campaignPreviewFilter]);
+
+  useEffect(() => {
+    const unsubCampaigns = subscribeToCampaigns(setLiveCampaigns);
+    const unsubOutbox = subscribeToOutbox(setLiveOutbox);
+    return () => {
+      unsubCampaigns();
+      unsubOutbox();
+    };
+  }, []);
+
   // ── Drag & Scroll para barra de pestañas inferior ─────────────────────────
   const tabsScrollRef = useRef<HTMLDivElement>(null);
   const isDraggingTabsRef = useRef<boolean>(false);
@@ -2343,6 +2443,18 @@ export const VitalityAdmin: React.FC<Props> = ({ leads, onClose, onUpdateLead, o
     }
   }, [visibleTabs, activeTab, selectedRep, currentUser, userProfile]);
 
+  // Resetear campaignPreviewFilter.sheetTab a 'all' si deja de estar en visibleTabs al cambiar de usuario o selectedRep
+  useEffect(() => {
+    if (
+      campaignPreviewFilter.sheetTab !== 'all' &&
+      !visibleTabs.includes(campaignPreviewFilter.sheetTab)
+    ) {
+      setCampaignPreviewFilter((prev) =>
+        prev.sheetTab === 'all' ? prev : { ...prev, sheetTab: 'all' }
+      );
+    }
+  }, [visibleTabs, campaignPreviewFilter.sheetTab, selectedRep, currentUser, userProfile]);
+
   // Leads filtrados por Asignado seleccionado (aislamiento estricto por vendedor; superadmin/ultraadmin ven todo en ALL)
   const repLeads = React.useMemo(() => {
     if (!currentUser || !userProfile) {
@@ -2500,89 +2612,346 @@ export const VitalityAdmin: React.FC<Props> = ({ leads, onClose, onUpdateLead, o
     }
   }, [activeTab, userProfile, currentUser]);
 
-  // Filtrado de leads por pestaña activa + búsqueda + filtros de columna (Google Sheets style)
-  const filteredLeads = repLeads.filter(lead => {
-    const leadTab = getLeadSheetTab(lead);
+  // ── Inteligencia y Filtrado Bidireccional Spread ↔ Campañas (siempre sobre repLeads / visibleTabs) ──
+  const leadCampaignMetaMap = React.useMemo(() => {
+    interface LeadCampaignMeta {
+      latestCampaignId?: string;
+      latestCampaignName?: string;
+      latestCampaignStatus: CampaignStatus | 'none';
+      latestCampaignAt: number;
+      statuses: Set<CampaignStatus>;
+      replyStatus: 'replied' | 'not_replied' | 'none';
+    }
 
-    // La pestaña 'simul' es exclusiva de Ultra Admin (mipropiadinastia@gmail.com)
-    const isUltraAdmin = Boolean(
-      userProfile?.role === 'ultra_admin' ||
-      currentUser?.email === 'mipropiadinastia@gmail.com'
+    const statsByCamp = new Map<string, { total: number; pending: number; dispatched: number; replied: number; cancelled: number }>();
+    liveOutbox.forEach((item) => {
+      if (!item.campaignId) return;
+      const cur = statsByCamp.get(item.campaignId) || { total: 0, pending: 0, dispatched: 0, replied: 0, cancelled: 0 };
+      cur.total += 1;
+      if (item.status === 'pending') cur.pending += 1;
+      else if (item.status === 'dispatched') cur.dispatched += 1;
+      else if (item.status === 'replied') cur.replied += 1;
+      else if (item.status === 'cancelled') cur.cancelled += 1;
+      statsByCamp.set(item.campaignId, cur);
+    });
+
+    const effectiveStatusByCamp = new Map<string, CampaignStatus>();
+    liveCampaigns.forEach((cmp) => {
+      const st = statsByCamp.get(cmp.id);
+      const sentCount = (st?.dispatched || 0) + (st?.replied || 0);
+      const eff: CampaignStatus =
+        cmp.status === 'completed' || (st && st.total > 0 && st.pending === 0 && sentCount > 0)
+          ? 'completed'
+          : cmp.status === 'cancelled' || (st && st.total > 0 && st.pending === 0 && st.cancelled === st.total)
+          ? 'cancelled'
+          : cmp.status;
+      effectiveStatusByCamp.set(cmp.id, eff);
+    });
+
+    const outboxByLeadId = new Map<string, WhatsAppOutboxItem[]>();
+    const outboxByPhone = new Map<string, WhatsAppOutboxItem[]>();
+    liveOutbox.forEach((item) => {
+      if (item.leadId) {
+        const arr = outboxByLeadId.get(item.leadId) || [];
+        arr.push(item);
+        outboxByLeadId.set(item.leadId, arr);
+      }
+      const normP = normalizePeruPhone(item.normalizedPhone || item.phone).normalized;
+      if (normP) {
+        const arr = outboxByPhone.get(normP) || [];
+        arr.push(item);
+        outboxByPhone.set(normP, arr);
+      }
+    });
+
+    const campsByLeadId = new Map<string, WhatsAppCampaign[]>();
+    liveCampaigns.forEach((cmp) => {
+      (cmp.selectedLeadIds || []).forEach((lid) => {
+        if (!lid) return;
+        const arr = campsByLeadId.get(lid) || [];
+        arr.push(cmp);
+        campsByLeadId.set(lid, arr);
+      });
+    });
+
+    const metaMap = new Map<string, LeadCampaignMeta>();
+    repLeads.forEach((lead) => {
+      if (!lead || !lead.id) return;
+      const normPhone = normalizePeruPhone(getLeadField(lead, 'celular')).normalized;
+      const itemsFromId = outboxByLeadId.get(lead.id) || [];
+      const itemsFromPhone = normPhone ? outboxByPhone.get(normPhone) || [] : [];
+      const mergedItemsMap = new Map<string, WhatsAppOutboxItem>();
+      itemsFromId.forEach((i) => mergedItemsMap.set(i.id, i));
+      itemsFromPhone.forEach((i) => mergedItemsMap.set(i.id, i));
+      const matchedItems = Array.from(mergedItemsMap.values());
+
+      const matchedCampsMap = new Map<string, WhatsAppCampaign>();
+      (campsByLeadId.get(lead.id) || []).forEach((c) => matchedCampsMap.set(c.id, c));
+      matchedItems.forEach((item) => {
+        const found = liveCampaigns.find((c) => c.id === item.campaignId);
+        if (found) matchedCampsMap.set(found.id, found);
+      });
+      const matchedCamps = Array.from(matchedCampsMap.values());
+
+      const statuses = new Set<CampaignStatus>();
+      let latestCampaignId = (getLeadField(lead, 'lastCampaignId' as any) as string) || undefined;
+      let latestCampaignName = (getLeadField(lead, 'lastCampaignName' as any) as string) || undefined;
+      let latestCampaignStatus: CampaignStatus | 'none' =
+        ((getLeadField(lead, 'lastCampaignStatus' as any) as CampaignStatus | '') || 'none');
+      let latestCampaignAt = Number(getLeadField(lead, 'lastCampaignAt' as any) || 0);
+
+      if (latestCampaignStatus !== 'none') {
+        statuses.add(latestCampaignStatus);
+      }
+
+      matchedCamps.forEach((cmp) => {
+        const eff = effectiveStatusByCamp.get(cmp.id) || cmp.status;
+        statuses.add(eff);
+        const ts = cmp.completedAt || cmp.createdAt || cmp.scheduledStartAt || 0;
+        if (ts >= latestCampaignAt) {
+          latestCampaignAt = ts;
+          latestCampaignId = cmp.id;
+          latestCampaignName = cmp.name;
+          latestCampaignStatus = eff;
+        }
+      });
+
+      let replyStatus: 'replied' | 'not_replied' | 'none' = 'none';
+      const leadWaReply = (getLeadField(lead, 'whatsappReplyStatus' as any) as string) || '';
+      if (leadWaReply === 'replied' || matchedItems.some((i) => i.status === 'replied')) {
+        replyStatus = 'replied';
+      } else if (
+        leadWaReply === 'not_replied' ||
+        matchedItems.some((i) => i.status === 'dispatched' || i.status === 'pending') ||
+        matchedCamps.length > 0
+      ) {
+        replyStatus = 'not_replied';
+      }
+
+      metaMap.set(lead.id, {
+        latestCampaignId,
+        latestCampaignName,
+        latestCampaignStatus,
+        latestCampaignAt,
+        statuses,
+        replyStatus
+      });
+    });
+
+    return metaMap;
+  }, [repLeads, localEdits, liveCampaigns, liveOutbox]);
+
+  const excludedCampaignMatchSets = React.useMemo(() => {
+    const idSet = new Set<string>();
+    const phoneSet = new Set<string>();
+    excludedCampaignEntries.forEach((entry) => {
+      (entry.leadIds || []).forEach((id) => {
+        if (id) idSet.add(id);
+      });
+      (entry.phones || []).forEach((p) => {
+        if (p) phoneSet.add(p);
+      });
+    });
+    return { idSet, phoneSet };
+  }, [excludedCampaignEntries]);
+
+  const isLeadExcludedByCampaign = (lead: LeadData): boolean => {
+    if (excludedCampaignEntries.length === 0) return false;
+    if (excludedCampaignMatchSets.idSet.has(lead.id)) return true;
+    if (excludedCampaignMatchSets.phoneSet.size > 0) {
+      const normPhone = normalizePeruPhone(getLeadField(lead, 'celular')).normalized;
+      if (normPhone && excludedCampaignMatchSets.phoneSet.has(normPhone)) return true;
+    }
+    return false;
+  };
+
+  const handleToggleExcludeCampaign = (entry: ExcludedCampaignFilterEntry) => {
+    const alreadyExcluded = excludedCampaignEntries.some((c) => c.campaignId === entry.campaignId);
+    if (alreadyExcluded) {
+      setExcludedCampaignEntries((prev) => prev.filter((c) => c.campaignId !== entry.campaignId));
+      return;
+    }
+    setExcludedCampaignEntries((prev) =>
+      prev.some((c) => c.campaignId === entry.campaignId) ? prev : [...prev, entry]
     );
-    if (leadTab === 'simul' && !isUltraAdmin) {
-      return false;
+    // Desmarcar leads excluidos para evitar cruces ocultos
+    const entryIds = new Set(entry.leadIds || []);
+    const entryPhones = new Set(entry.phones || []);
+    if (entryIds.size > 0 || entryPhones.size > 0) {
+      setSelectedLeadIds((prev) =>
+        prev.filter((id) => {
+          if (entryIds.has(id)) return false;
+          const found = repLeads.find((l) => l.id === id);
+          if (!found) return true;
+          const norm = normalizePeruPhone(getLeadField(found, 'celular')).normalized;
+          return !(norm && entryPhones.has(norm));
+        })
+      );
     }
+  };
 
-    // Filtrar por pestaña activa (a menos que sea '__ALL__')
-    if (activeTab !== '__ALL__' && leadTab !== activeTab) {
-      return false;
+  const handleRemoveExcludedCampaign = (campaignId: string) => {
+    setExcludedCampaignEntries((prev) => prev.filter((c) => c.campaignId !== campaignId));
+  };
+
+  const handleClearExcludedCampaigns = () => {
+    setExcludedCampaignEntries([]);
+    setIsCmpFilterPopoverOpen(false);
+  };
+
+  const excludedHiddenInActiveTabCount = React.useMemo(() => {
+    if (excludedCampaignEntries.length === 0) return 0;
+    return repLeads.filter((lead) => {
+      if (!lead || !lead.id) return false;
+      const leadTab = getLeadSheetTab(lead);
+      if (activeTab !== '__ALL__' && leadTab !== activeTab) return false;
+      return isLeadExcludedByCampaign(lead);
+    }).length;
+  }, [repLeads, localEdits, activeTab, excludedCampaignEntries, excludedCampaignMatchSets]);
+
+  const hasCmpFilterActive =
+    excludedCampaignEntries.length > 0 || campaignPreviewFilter.applyToSpread;
+
+  const getLeadTimestampMs = (lead: LeadData): number => {
+    const meta = leadCampaignMetaMap.get(lead.id);
+    if (campaignPreviewFilter.applyToSpread && meta?.latestCampaignAt) {
+      return meta.latestCampaignAt;
     }
+    const fieldVal: any = getLeadField(lead, 'timestamp') || lead.timestamp;
+    if (!fieldVal) return 0;
+    if (typeof fieldVal.toDate === 'function') {
+      const d = fieldVal.toDate();
+      return isNaN(d.getTime()) ? 0 : d.getTime();
+    }
+    if (fieldVal instanceof Date) return isNaN(fieldVal.getTime()) ? 0 : fieldVal.getTime();
+    const parsed = new Date(fieldVal);
+    return isNaN(parsed.getTime()) ? 0 : parsed.getTime();
+  };
 
-    // Filtro rápido: Solo No Agendados en Google Contacts
-    if (onlyUnsavedContacts) {
-      const phoneNorm = normalizePhone(getLeadField(lead, 'celular'));
-      const isSaved = phoneNorm ? contactsMap.has(phoneNorm) : false;
-      if (isSaved) {
+  // Filtrado de leads por pestaña activa + Campañas (CMP) + búsqueda + filtros de columna (SIEMPRE sobre repLeads)
+  const filteredLeads = (() => {
+    const matched = repLeads.filter(lead => {
+      const leadTab = getLeadSheetTab(lead);
+      const cmpMeta = leadCampaignMetaMap.get(lead.id);
+
+      // La pestaña 'simul' es exclusiva de Ultra Admin (mipropiadinastia@gmail.com)
+      const isUltraAdmin = Boolean(
+        userProfile?.role === 'ultra_admin' ||
+        currentUser?.email === 'mipropiadinastia@gmail.com'
+      );
+      if (leadTab === 'simul' && !isUltraAdmin) {
         return false;
       }
-    }
 
-    // Filtros por columna individuales
-    if (columnFilters['distrito']) {
-      const rawDist = (getLeadField(lead, 'distrito') || '').trim();
-      const normDist = normalizeTitleCase(rawDist);
-      const matchKey = normDist === '' ? '__BLANK__' : normDist;
-      if (!columnFilters['distrito'].includes(matchKey)) {
+      // Filtrar por pestaña activa (o pestaña sincronizada desde Cola si aplica al Spread y está en visibleTabs)
+      if (
+        campaignPreviewFilter.applyToSpread &&
+        campaignPreviewFilter.sheetTab !== 'all' &&
+        visibleTabs.includes(campaignPreviewFilter.sheetTab)
+      ) {
+        if (leadTab !== campaignPreviewFilter.sheetTab) {
+          return false;
+        }
+      } else if (activeTab !== '__ALL__' && leadTab !== activeTab) {
         return false;
       }
-    }
 
-    if (columnFilters['gestCall']) {
-      const gestVal = (getLeadField(lead, 'gestCall') || '').trim();
-      const matchKey = gestVal === '' ? '__BLANK__' : gestVal;
-      if (!columnFilters['gestCall'].includes(matchKey)) {
+      // Filtro de exclusión de campañas desde Cola (sobre repLeads)
+      if (isLeadExcludedByCampaign(lead)) {
         return false;
       }
-    }
 
-    if (columnFilters['estadoCrm']) {
-      const estVal = (getLeadField(lead, 'estadoCrm') || 'nuevo').trim();
-      if (!columnFilters['estadoCrm'].includes(estVal)) {
-        return false;
+      // Filtros sincronizados desde la previsualización de Cola (cuando applyToSpread es true)
+      if (campaignPreviewFilter.applyToSpread) {
+        if (campaignPreviewFilter.status !== 'all') {
+          const matchesStatus =
+            cmpMeta?.latestCampaignStatus === campaignPreviewFilter.status ||
+            Boolean(cmpMeta?.statuses.has(campaignPreviewFilter.status));
+          if (!matchesStatus) return false;
+        }
+        if (campaignPreviewFilter.replyStatus === 'replied') {
+          if (cmpMeta?.replyStatus !== 'replied') return false;
+        } else if (campaignPreviewFilter.replyStatus === 'not_replied') {
+          if (cmpMeta?.replyStatus !== 'not_replied') return false;
+        }
       }
-    }
 
-    if (columnFilters['timestamp']) {
-      const dateKey = getLeadDateKey(lead);
-      const matchKey = dateKey === '' ? '__BLANK__' : dateKey;
-      if (!columnFilters['timestamp'].includes(matchKey)) {
-        return false;
+      // Filtro rápido: Solo No Agendados en Google Contacts
+      if (onlyUnsavedContacts) {
+        const phoneNorm = normalizePhone(getLeadField(lead, 'celular'));
+        const isSaved = phoneNorm ? contactsMap.has(phoneNorm) : false;
+        if (isSaved) {
+          return false;
+        }
       }
+
+      // Filtros por columna individuales
+      if (columnFilters['distrito']) {
+        const rawDist = (getLeadField(lead, 'distrito') || '').trim();
+        const normDist = normalizeTitleCase(rawDist);
+        const matchKey = normDist === '' ? '__BLANK__' : normDist;
+        if (!columnFilters['distrito'].includes(matchKey)) {
+          return false;
+        }
+      }
+
+      if (columnFilters['gestCall']) {
+        const gestVal = (getLeadField(lead, 'gestCall') || '').trim();
+        const matchKey = gestVal === '' ? '__BLANK__' : gestVal;
+        if (!columnFilters['gestCall'].includes(matchKey)) {
+          return false;
+        }
+      }
+
+      if (columnFilters['estadoCrm']) {
+        const estVal = (getLeadField(lead, 'estadoCrm') || 'nuevo').trim();
+        if (!columnFilters['estadoCrm'].includes(estVal)) {
+          return false;
+        }
+      }
+
+      if (columnFilters['timestamp']) {
+        const dateKey = getLeadDateKey(lead);
+        const matchKey = dateKey === '' ? '__BLANK__' : dateKey;
+        if (!columnFilters['timestamp'].includes(matchKey)) {
+          return false;
+        }
+      }
+
+      const term = searchTerm.toLowerCase();
+      if (!term) return true;
+
+      const nombre = (getLeadField(lead, 'nombreMadre') || '').toLowerCase();
+      const apellido = (getLeadField(lead, 'apellido') || '').toLowerCase();
+      const celular = (getLeadField(lead, 'celular') || '');
+      const distrito = (getLeadField(lead, 'distrito') || '').toLowerCase();
+      const obs = (getLeadField(lead, 'observaciones') || '').toLowerCase();
+      const gest = (getLeadField(lead, 'gestCall') || '').toLowerCase();
+      const obsCall = (getLeadField(lead, 'obserCalls') || '').toLowerCase();
+      const numCliente = (getLeadField(lead, 'numeroCliente') || '').toLowerCase();
+
+      return (
+        nombre.includes(term) ||
+        apellido.includes(term) ||
+        celular.includes(term) ||
+        distrito.includes(term) ||
+        obs.includes(term) ||
+        gest.includes(term) ||
+        obsCall.includes(term) ||
+        numCliente.includes(term)
+      );
+    });
+
+    if (campaignPreviewFilter.applyToSpread) {
+      return [...matched].sort((a, b) => {
+        const ta = getLeadTimestampMs(a);
+        const tb = getLeadTimestampMs(b);
+        return campaignPreviewFilter.dateSort === 'asc' ? ta - tb : tb - ta;
+      });
     }
 
-    const term = searchTerm.toLowerCase();
-    if (!term) return true;
-
-    const nombre = (getLeadField(lead, 'nombreMadre') || '').toLowerCase();
-    const apellido = (getLeadField(lead, 'apellido') || '').toLowerCase();
-    const celular = (getLeadField(lead, 'celular') || '');
-    const distrito = (getLeadField(lead, 'distrito') || '').toLowerCase();
-    const obs = (getLeadField(lead, 'observaciones') || '').toLowerCase();
-    const gest = (getLeadField(lead, 'gestCall') || '').toLowerCase();
-    const obsCall = (getLeadField(lead, 'obserCalls') || '').toLowerCase();
-    const numCliente = (getLeadField(lead, 'numeroCliente') || '').toLowerCase();
-
-    return (
-      nombre.includes(term) ||
-      apellido.includes(term) ||
-      celular.includes(term) ||
-      distrito.includes(term) ||
-      obs.includes(term) ||
-      gest.includes(term) ||
-      obsCall.includes(term) ||
-      numCliente.includes(term)
-    );
-  });
+    return matched;
+  })();
 
   // Conteo de leads por pestaña
   const getTabCount = (tabName: string): number => {
@@ -3366,6 +3735,224 @@ export const VitalityAdmin: React.FC<Props> = ({ leads, onClose, onUpdateLead, o
                     }}
                   />
                 </div>
+
+                {/* ── Bloques Verdes CMP (Filtro / Exclusión de campañas) en cabecera del Spread ── */}
+                {hasCmpFilterActive && (
+                  <div
+                    style={{ position: 'relative', display: 'inline-flex', alignItems: 'center', gap: '5px', flexShrink: 0 }}
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    {campaignPreviewFilter.applyToSpread && (
+                      <button
+                        type="button"
+                        onClick={() => setIsCmpFilterPopoverOpen((prev) => !prev)}
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '4px',
+                          height: '34px',
+                          padding: '0 10px',
+                          borderRadius: '8px',
+                          border: '1.5px solid #059669',
+                          background: '#10B981',
+                          color: '#FFFFFF',
+                          fontSize: '0.74rem',
+                          fontWeight: 800,
+                          letterSpacing: '0.03em',
+                          cursor: 'pointer',
+                          boxShadow: '0 2px 6px rgba(16, 185, 129, 0.3)',
+                          lineHeight: 1.15
+                        }}
+                        title="Filtro CMP activo"
+                        aria-label="Filtro CMP activado"
+                      >
+                        <Icons.Filter />
+                        <span>CMP</span>
+                      </button>
+                    )}
+
+                    {excludedCampaignEntries.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setIsCmpFilterPopoverOpen((prev) => !prev)}
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '4px',
+                          height: '34px',
+                          padding: '0 10px',
+                          borderRadius: '8px',
+                          border: '1.5px solid #047857',
+                          background: '#059669',
+                          color: '#FFFFFF',
+                          fontSize: '0.74rem',
+                          fontWeight: 800,
+                          letterSpacing: '0.03em',
+                          cursor: 'pointer',
+                          boxShadow: '0 2px 6px rgba(5, 150, 105, 0.3)',
+                          lineHeight: 1.15
+                        }}
+                        title="Exclusión CMP activa"
+                        aria-label="Filtro de exclusión CMP activado"
+                      >
+                        <Icons.Filter />
+                        <span>CMP -{excludedCampaignEntries.length}</span>
+                      </button>
+                    )}
+
+                    {isCmpFilterPopoverOpen && (
+                      <div
+                        style={{
+                          position: 'absolute',
+                          top: 'calc(100% + 6px)',
+                          right: 0,
+                          width: '290px',
+                          maxWidth: '90vw',
+                          background: isDark ? '#0F172A' : '#FFFFFF',
+                          border: isDark ? '1px solid #334155' : '1px solid #CBD5E1',
+                          borderRadius: '10px',
+                          boxShadow: '0 12px 28px rgba(15, 23, 42, 0.22)',
+                          padding: '10px',
+                          zIndex: 120,
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: '8px'
+                        }}
+                      >
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', borderBottom: isDark ? '1px solid #1E293B' : '1px solid #F1F5F9', paddingBottom: '6px' }}>
+                          <span style={{ fontSize: '0.76rem', fontWeight: 800, color: '#059669' }}>
+                            Filtros CMP (Campañas)
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setIsCmpFilterPopoverOpen(false)}
+                            style={{
+                              border: 'none',
+                              background: 'transparent',
+                              color: isDark ? '#94A3B8' : '#64748B',
+                              cursor: 'pointer',
+                              fontWeight: 700,
+                              fontSize: '0.8rem'
+                            }}
+                            title="Cerrar panel"
+                          >
+                            ✕
+                          </button>
+                        </div>
+
+                        {campaignPreviewFilter.applyToSpread && (
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', padding: '6px 8px', borderRadius: '7px', background: isDark ? 'rgba(16, 185, 129, 0.12)' : '#ECFDF5', border: '1px solid #A7F3D0' }}>
+                            <div style={{ fontSize: '0.68rem', fontWeight: 800, color: '#047857' }}>
+                              Sincronizado desde Cola:
+                            </div>
+                            <div style={{ fontSize: '0.7rem', color: isDark ? '#D1FAE5' : '#065F46', display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+                              <span>Estado: <strong>{campaignPreviewFilter.status}</strong></span>
+                              <span>Pestaña: <strong>{campaignPreviewFilter.sheetTab === 'all' ? 'Todas' : campaignPreviewFilter.sheetTab}</strong></span>
+                              <span>Resp.: <strong>{campaignPreviewFilter.replyStatus}</strong></span>
+                            </div>
+                          </div>
+                        )}
+
+                        {excludedCampaignEntries.length > 0 && (
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: '5px', maxHeight: '150px', overflowY: 'auto' }}>
+                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                              <span style={{ fontSize: '0.68rem', fontWeight: 800, color: isDark ? '#94A3B8' : '#64748B' }}>
+                                Campañas excluidas ({excludedCampaignEntries.length}):
+                              </span>
+                              <span style={{ fontSize: '0.65rem', fontWeight: 700, color: '#059669' }}>
+                                {excludedHiddenInActiveTabCount} ocultos
+                              </span>
+                            </div>
+                            {excludedCampaignEntries.map((ec) => (
+                              <div
+                                key={ec.campaignId}
+                                style={{
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  justifyContent: 'space-between',
+                                  gap: '6px',
+                                  padding: '5px 8px',
+                                  borderRadius: '7px',
+                                  background: isDark ? '#1E293B' : '#F8FAFC',
+                                  border: isDark ? '1px solid #334155' : '1px solid #E2E8F0'
+                                }}
+                              >
+                                <div style={{ minWidth: 0, flex: 1 }}>
+                                  <div style={{ fontSize: '0.73rem', fontWeight: 700, color: isDark ? '#F8FAFC' : '#0F172A', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                                    {ec.campaignName}
+                                  </div>
+                                  <div style={{ fontSize: '0.65rem', color: isDark ? '#94A3B8' : '#64748B' }}>
+                                    {Math.max(ec.leadIds.length, ec.phones.length)} contactos excluidos
+                                  </div>
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => handleRemoveExcludedCampaign(ec.campaignId)}
+                                  style={{
+                                    border: '1px solid #FECACA',
+                                    background: '#FEF2F2',
+                                    color: '#DC2626',
+                                    borderRadius: '5px',
+                                    padding: '2px 6px',
+                                    fontSize: '0.66rem',
+                                    fontWeight: 700,
+                                    cursor: 'pointer'
+                                  }}
+                                  title="Quitar exclusión"
+                                >
+                                  Quitar
+                                </button>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+
+                        <div style={{ display: 'flex', justifyContent: 'space-between', gap: '6px', borderTop: isDark ? '1px solid #1E293B' : '1px solid #F1F5F9', paddingTop: '6px' }}>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setIsCmpFilterPopoverOpen(false);
+                              setViewMode('campaigns');
+                            }}
+                            style={{
+                              flex: 1,
+                              padding: '5px 8px',
+                              borderRadius: '6px',
+                              border: '1px solid #A7F3D0',
+                              background: '#ECFDF5',
+                              color: '#047857',
+                              fontSize: '0.7rem',
+                              fontWeight: 700,
+                              cursor: 'pointer'
+                            }}
+                          >
+                            Ir a Cola
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              handleClearExcludedCampaigns();
+                              setCampaignPreviewFilter({ ...DEFAULT_CAMPAIGN_PREVIEW_FILTER });
+                            }}
+                            style={{
+                              flex: 1,
+                              padding: '5px 8px',
+                              borderRadius: '6px',
+                              border: '1px solid #CBD5E1',
+                              background: '#FFFFFF',
+                              color: '#475569',
+                              fontSize: '0.7rem',
+                              fontWeight: 700,
+                              cursor: 'pointer'
+                            }}
+                          >
+                            Limpiar todo
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
 
                 {/* Active Column Filters Indicator & Reset */}
                 {Object.keys(columnFilters).length > 0 && (
@@ -4469,10 +5056,11 @@ export const VitalityAdmin: React.FC<Props> = ({ leads, onClose, onUpdateLead, o
       {/* ── VIEW 3: CAMPAÑAS WHATSAPP (Full View) ─────────────────────────── */}
       {viewMode === 'campaigns' && (
         <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', background: '#FFFFFF', borderRadius: '10px 10px 0 0', overflow: 'hidden', border: '1px solid #CBD5E1', borderBottom: 'none' }}>
-          <TickToolModal
+          <SyncedTickToolModal
             leads={leads}
             filteredLeads={filteredLeads}
             sheetTabs={visibleTabs}
+            allowedTabs={visibleTabs}
             preselectedLeadIds={selectedLeadIds}
             initialSourceTab={activeTab === '__ALL__' ? (visibleTabs[0] || DEFAULT_SHEET_TABS[0]) : activeTab}
             activeSourceTab={activeTab}
@@ -4484,6 +5072,11 @@ export const VitalityAdmin: React.FC<Props> = ({ leads, onClose, onUpdateLead, o
             onOpenWhatsAppAccountModal={() => setIsWaAccountModalOpen(true)}
             onClose={() => setViewMode('spreadsheet')}
             onAddManualLead={onUpdateLead}
+            excludedCampaignIds={excludedCampaignEntries.map((c) => c.campaignId)}
+            onToggleExcludeCampaign={handleToggleExcludeCampaign}
+            onClearExcludedCampaigns={handleClearExcludedCampaigns}
+            campaignPreviewFilter={campaignPreviewFilter}
+            onChangeCampaignPreviewFilter={setCampaignPreviewFilter}
           />
         </div>
       )}
