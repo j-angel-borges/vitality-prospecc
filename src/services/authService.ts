@@ -18,8 +18,78 @@ export interface CrmUserProfile {
   role: UserRole;
   assignedRepName?: string; // 'Jose Angel' | 'Ricfel'
   assignedTabs?: string[];
+  whatsappNumber?: string; // Número principal normalizado ej. '51942575425'
+  whatsappDisplay?: string; // Formato visual ej. '+51 942 575 425'
   lastLogin?: any;
   needsUsername?: boolean;
+}
+
+export const VITALITY_GOOGLE_TOKEN_EVENT = 'vitality_google_token_updated';
+
+/**
+ * Normaliza un número de WhatsApp ingresado por el usuario en su sesión
+ * (acepta 9 dígitos Perú, 519XXXXXXXX o números internacionales de 10-15 dígitos).
+ */
+export function normalizeSessionWhatsAppPhone(raw?: string | null): {
+  valid: boolean;
+  normalized: string;
+  display: string;
+  digits: string;
+} {
+  const digits = String(raw || '').replace(/\D/g, '');
+  if (!digits) {
+    return { valid: false, normalized: '', display: '', digits: '' };
+  }
+  if (digits.length === 9 && digits.startsWith('9')) {
+    return {
+      valid: true,
+      normalized: `51${digits}`,
+      display: `+51 ${digits.slice(0, 3)} ${digits.slice(3, 6)} ${digits.slice(6)}`,
+      digits
+    };
+  }
+  if (digits.length === 11 && digits.startsWith('519')) {
+    const local = digits.slice(2);
+    return {
+      valid: true,
+      normalized: digits,
+      display: `+51 ${local.slice(0, 3)} ${local.slice(3, 6)} ${local.slice(6)}`,
+      digits: local
+    };
+  }
+  if (digits.length >= 10 && digits.length <= 15) {
+    return {
+      valid: true,
+      normalized: digits,
+      display: `+${digits}`,
+      digits: digits.slice(-9)
+    };
+  }
+  return { valid: false, normalized: digits, display: raw?.trim() || digits, digits };
+}
+
+/**
+ * Sugerencia inicial editable de WhatsApp para asesores conocidos si aún no guardaron uno
+ */
+export function getSuggestedWhatsAppForUser(
+  email?: string | null,
+  assignedRepName?: string | null
+): { normalized: string; display: string } | null {
+  const e = String(email || '').toLowerCase();
+  const r = String(assignedRepName || '').toLowerCase();
+  if (e === 'mipropiadinastia@gmail.com' || e.includes('jangelborges') || r.includes('jangel') || r.includes('jose angel')) {
+    return { normalized: '51942575425', display: '+51 942 575 425' };
+  }
+  if (e.includes('r.olaizola') || e.includes('ricfel') || r === 'ric' || r.includes('ricfel')) {
+    return { normalized: '51956300051', display: '+51 956 300 051' };
+  }
+  if (e.includes('marcelapariacano') || r.includes('marce')) {
+    return { normalized: '51941866722', display: '+51 941 866 722' };
+  }
+  if (e.includes('samiborgess') || r.includes('sami')) {
+    return { normalized: '51978302007', display: '+51 978 302 007' };
+  }
+  return null;
 }
 
 // Lista de correos con permisos SuperAdmin directos (Dueño / Cuenta Proyecto)
@@ -28,26 +98,35 @@ const SUPERADMIN_EMAILS = [
   'r.olaizola@gmail.com'
 ];
 
-const LS_GOOGLE_ACCESS_TOKEN = 'vitality_google_access_token_v2';
+export const LS_GOOGLE_ACCESS_TOKEN = 'vitality_google_access_token_v2';
 
 /**
- * Crea una nueva instancia de GoogleAuthProvider con scopes explícitos de Contactos y Calendario
+ * Crea una nueva instancia de GoogleAuthProvider con scopes explícitos de Contactos (lectura/escritura) y Calendario
  */
-export function createGoogleProvider(): GoogleAuthProvider {
+export function createGoogleProvider(options?: { loginHint?: string; forceConsent?: boolean }): GoogleAuthProvider {
   const provider = new GoogleAuthProvider();
-  // Scope estándar de Google People API para lectura de contactos
-  provider.addScope('https://www.googleapis.com/auth/contacts.readonly');
+  // Scope completo de Google People API para lectura, creación y etiquetado de contactos
+  provider.addScope('https://www.googleapis.com/auth/contacts');
   // Scope estándar de Google Calendar para sincronización y creación de eventos
   provider.addScope('https://www.googleapis.com/auth/calendar.events');
   provider.addScope('https://www.googleapis.com/auth/calendar.readonly');
   provider.addScope('https://www.googleapis.com/auth/userinfo.profile');
   provider.addScope('https://www.googleapis.com/auth/userinfo.email');
-  
-  // Forzar diálogo de consentimiento de Google para grantear los scopes solicitados
-  provider.setCustomParameters({
-    prompt: 'consent select_account',
+
+  const customParams: Record<string, string> = {
     access_type: 'offline'
-  });
+  };
+
+  if (options?.loginHint) {
+    customParams.login_hint = options.loginHint;
+    if (options.forceConsent) {
+      customParams.prompt = 'consent';
+    }
+  } else {
+    customParams.prompt = options?.forceConsent === false ? 'select_account' : 'consent select_account';
+  }
+
+  provider.setCustomParameters(customParams);
   return provider;
 }
 
@@ -104,6 +183,9 @@ export async function loginWithGoogle(customAdvisorName?: string): Promise<{ use
 
   if (accessToken) {
     setStoredAccessToken(accessToken);
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new Event(VITALITY_GOOGLE_TOKEN_EVENT));
+    }
   }
 
   const user = result.user;
@@ -225,6 +307,9 @@ export async function handleRedirectAuth(): Promise<{ user: User; profile: CrmUs
       const credential = GoogleAuthProvider.credentialFromResult(result);
       if (credential?.accessToken) {
         setStoredAccessToken(credential.accessToken);
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new Event(VITALITY_GOOGLE_TOKEN_EVENT));
+        }
       }
       const profile = await getUserProfile(result.user.uid, result.user.email);
       if (profile) {
@@ -238,6 +323,54 @@ export async function handleRedirectAuth(): Promise<{ user: User; profile: CrmUs
 }
 
 /**
+ * Renueva el token OAuth de Google reutilizando la cuenta ya autenticada en la app
+ * (sin volver a pedir selector de cuenta ni consentimiento innecesario).
+ */
+export async function refreshGoogleAccessToken(forceConsent = false): Promise<string | null> {
+  const loginHint = auth.currentUser?.email || undefined;
+  const provider = createGoogleProvider({ loginHint, forceConsent });
+  const result = await signInWithPopup(auth, provider);
+  const credential = GoogleAuthProvider.credentialFromResult(result);
+  const accessToken = credential?.accessToken || null;
+
+  if (accessToken) {
+    setStoredAccessToken(accessToken);
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new Event(VITALITY_GOOGLE_TOKEN_EVENT));
+    }
+  }
+
+  return accessToken;
+}
+
+/**
+ * Guarda el número principal de WhatsApp Web vinculado a la sesión de este usuario en Firestore
+ */
+export async function updateUserWhatsAppNumber(
+  uid: string,
+  rawPhone: string
+): Promise<{ whatsappNumber: string; whatsappDisplay: string }> {
+  const parsed = normalizeSessionWhatsAppPhone(rawPhone);
+  if (!parsed.valid) {
+    throw new Error('Ingresa un número de WhatsApp válido (ej. 942 575 425 o +51 942 575 425).');
+  }
+  const userDocRef = doc(db, 'crm_users', uid);
+  await setDoc(
+    userDocRef,
+    {
+      whatsappNumber: parsed.normalized,
+      whatsappDisplay: parsed.display,
+      updatedAt: serverTimestamp()
+    },
+    { merge: true }
+  );
+  return {
+    whatsappNumber: parsed.normalized,
+    whatsappDisplay: parsed.display
+  };
+}
+
+/**
  * Cerrar sesión y purgar tokens de caché
  */
 export async function logoutUser(): Promise<void> {
@@ -247,6 +380,9 @@ export async function logoutUser(): Promise<void> {
     localStorage.removeItem('vitality_google_access_token_v2');
   } catch {}
   await signOut(auth);
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new Event(VITALITY_GOOGLE_TOKEN_EVENT));
+  }
 }
 
 /**

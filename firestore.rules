@@ -17,11 +17,14 @@ service cloud.firestore {
       allow read, write: if true;
     }
 
-    // Reglas para WhatsApp Campaigns y Outbox de Tick Tool
+    // Reglas para WhatsApp Campaigns, Outbox y Registro Canónico de Conversaciones
     match /whatsapp_campaigns/{campaignId} {
       allow read, write: if true;
     }
     match /whatsapp_outbox/{outboxId} {
+      allow read, write: if true;
+    }
+    match /whatsapp_conversations/{entryId} {
       allow read, write: if true;
     }
 

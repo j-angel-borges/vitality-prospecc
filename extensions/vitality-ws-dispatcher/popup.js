@@ -1,9 +1,9 @@
 /**
- * Vitality Tick Tool — Extension Popup Controller (popup.js)
+ * Vitality Tick Tool v2.0 — Extension Popup Controller (popup.js)
  * Muestra en tiempo real:
- * - "WhatsApp Web Conectado" / "WhatsApp Web Desconectado"
- * - "Campaña Activa"
- * - "Lote en Progreso (X/35)"
+ * - "WhatsApp Web EN VIVO" / "WhatsApp Web Desconectado"
+ * - Identidad dinámica: Número configurado en sesión Vitality vs Número conectado en WhatsApp Web
+ * - "Campaña Activa" y "Lote en Progreso"
  * - Botón de Pausa de Emergencia y acciones de sincronización con Firestore
  */
 
@@ -30,41 +30,65 @@ document.addEventListener('DOMContentLoaded', () => {
   const openHubBtn = document.getElementById('openHubBtn');
   const footerStatusText = document.getElementById('footerStatusText');
 
+  function formatDisplayPhone(raw) {
+    const d = String(raw || '').replace(/\D/g, '');
+    if (!d) return '';
+    if (d.length === 11 && d.startsWith('519')) {
+      const l = d.slice(2);
+      return `+51 ${l.slice(0, 3)} ${l.slice(3, 6)} ${l.slice(6)}`;
+    }
+    if (d.length === 9 && d.startsWith('9')) {
+      return `+51 ${d.slice(0, 3)} ${d.slice(3, 6)} ${d.slice(6)}`;
+    }
+    return `+${d}`;
+  }
+
   function renderState(state) {
     if (!state) return;
 
-    // 1. Estado de conexión con WhatsApp Web
+    // 1. Estado de conexión EN VIVO con WhatsApp Web
     if (state.waConnected) {
       waConnectionBadge.className = 'status-pill connected';
-      waConnectionText.textContent = 'WhatsApp Web Conectado';
+      waConnectionText.textContent = 'WhatsApp Web EN VIVO';
     } else {
       waConnectionBadge.className = 'status-pill disconnected';
       waConnectionText.textContent = 'WhatsApp Web No Abierto';
     }
 
-    // 2. Campaña Activa
-    // 1.1 Estado de identidad telefónica oficial (+51 942 575 253)
+    // 1.1 Identidad dinámica: cuenta esperada (Vitality ERP) vs cuenta conectada en WhatsApp Web
     if (accountSecurityBadge && accountSecurityText) {
       const auth = state.accountVerification;
-      if (auth && auth.isAuthorized) {
+      const expected = state.expectedSenderDisplay || formatDisplayPhone(state.expectedSenderPhone);
+      const connected = formatDisplayPhone(auth?.connectedNumber || state.connectedNumber);
+
+      if (auth && auth.isAuthorized && connected) {
         accountSecurityBadge.className = 'status-pill connected';
-        accountSecurityText.textContent = '🛡️ +51 942 575 253 (Oficial)';
+        accountSecurityBadge.style.background = '';
+        accountSecurityBadge.style.color = '';
+        accountSecurityText.textContent = `🛡️ ${connected} (Verificado)`;
       } else if (auth && auth.reason === 'UNAUTHORIZED_ACCOUNT') {
         accountSecurityBadge.className = 'status-pill disconnected';
         accountSecurityBadge.style.background = 'rgba(239, 68, 68, 0.2)';
         accountSecurityBadge.style.color = '#f87171';
-        accountSecurityText.textContent = `⚠️ No Autorizado (+${auth.connectedNumber || '?'})`;
-      } else {
+        accountSecurityText.textContent = `⚠️ ${connected || '?'} ≠ ${expected || 'Sesión'}`;
+      } else if (expected) {
         accountSecurityBadge.className = 'status-pill connected';
-        accountSecurityText.textContent = '🛡️ Vitality (942 575 253)';
+        accountSecurityText.textContent = `🛡️ Sesión: ${expected}`;
+      } else if (connected) {
+        accountSecurityBadge.className = 'status-pill connected';
+        accountSecurityText.textContent = `📱 WA: ${connected} (vincular en CRM)`;
+      } else {
+        accountSecurityBadge.className = 'status-pill disconnected';
+        accountSecurityText.textContent = 'Configura tu número en Vitality ERP';
       }
     }
 
-    activeCampaignLabel.textContent = state.activeCampaignName || 'Campaña Activa Vitality';
+    // 2. Campaña Activa
+    activeCampaignLabel.textContent = state.activeCampaignName || 'Vitality ERP Dispatcher v2.0';
 
-    // 3. Lote en Progreso (X/35)
+    // 3. Lote en Progreso
     const sentToday = Number(state.dailyDispatchedCount) || 0;
-    const dailyLimit = Number(state.dailyLimit) || 35;
+    const dailyLimit = Number(state.dailyLimit) || 100;
     const pct = Math.min(100, Math.round((sentToday / dailyLimit) * 100));
 
     batchProgressTitle.textContent = `Lote en Progreso (${sentToday}/${dailyLimit})`;
@@ -77,7 +101,7 @@ document.addEventListener('DOMContentLoaded', () => {
       lastJitterLabel.textContent = 'Jitter: 45s-110s';
     }
 
-    // 4. Conteo de estados en `whatsapp_outbox`
+    // 4. Conteo de estados en whatsapp_outbox
     const queue = Array.isArray(state.outboxQueue) ? state.outboxQueue : [];
     countPending.textContent = queue.filter(i => i.status === 'pending').length;
     countDispatched.textContent = queue.filter(i => i.status === 'dispatched').length;
@@ -100,7 +124,7 @@ document.addEventListener('DOMContentLoaded', () => {
         });
         footerStatusText.textContent = `⏱ Próximo envío programado con jitter a las ${nextTime}`;
       } else {
-        footerStatusText.textContent = 'Detector Inbound Activo: detiene follow-ups si el lead responde.';
+        footerStatusText.textContent = 'v2.0 Activo • Confirmación real post-envío + parada por respuesta.';
       }
     }
   }
@@ -141,9 +165,8 @@ document.addEventListener('DOMContentLoaded', () => {
   });
 
   openHubBtn.addEventListener('click', () => {
-    chrome.tabs.create({ url: 'https://vitality-prospecc.web.app/crm' });
+    chrome.tabs.create({ url: 'https://vitality-erp.web.app/crm' });
   });
 
   refreshStatus();
 });
-
