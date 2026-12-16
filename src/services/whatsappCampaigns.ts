@@ -12,6 +12,7 @@ import {
 } from 'firebase/firestore';
 import { db } from '@/firebase/firebaseClient';
 import { LeadData } from '@/data/leadTypes';
+import { LEADS_COLLECTION } from '@/services/cloudCrm';
 
 export const CAMPAIGNS_COLLECTION = 'whatsapp_campaigns';
 export const OUTBOX_COLLECTION = 'whatsapp_outbox';
@@ -54,6 +55,7 @@ export interface WhatsAppCampaign {
   id: string;
   name: string;
   audienceSource: string; // e.g. "Prospecc", "__MANUAL__", "__ALL__"
+  originTabs?: string[]; // Pestañas reales de origen de los leads incluidos
   selectedLeadIds: string[];
   initialMessage: string;
   followUps: FollowUpStep[];
@@ -64,6 +66,7 @@ export interface WhatsAppCampaign {
   jitterMaxSec: number; // default 110
   dailyBatchLimit: number; // default 35
   status: CampaignStatus;
+  completedAt?: number | null;
   senderUid?: string;
   senderEmail?: string;
   senderName?: string;
@@ -443,10 +446,15 @@ export async function createCampaignAndOutbox(params: {
     });
   });
 
+  const originTabs = Array.from(
+    new Set(validLeads.map((l) => String(l.sheetTab || '').trim() || 'Prospecc'))
+  );
+
   const campaign: WhatsAppCampaign = {
     id: campaignId,
     name: params.name,
     audienceSource: params.audienceSource,
+    originTabs,
     selectedLeadIds: validLeads.map((l) => l.id),
     initialMessage: params.initialMessage,
     followUps: params.followUps,
@@ -457,6 +465,7 @@ export async function createCampaignAndOutbox(params: {
     jitterMaxSec,
     dailyBatchLimit,
     status: params.timingMode === 'scheduled' && baseStartTime > now + 60000 ? 'scheduled' : 'active',
+    completedAt: null,
     senderUid: params.senderUid || '',
     senderEmail: params.senderEmail || '',
     senderName: params.senderName || '',
@@ -488,6 +497,22 @@ export async function createCampaignAndOutbox(params: {
     await Promise.all(
       outboxItems.map((item) => setDoc(doc(db, OUTBOX_COLLECTION, item.id), item, { merge: true }))
     );
+    // Estampar trazabilidad de campaña en los leads del CRM (no bloqueante)
+    Promise.all(
+      validLeads.map((lead) =>
+        setDoc(
+          doc(db, LEADS_COLLECTION, lead.id),
+          {
+            lastCampaignId: campaign.id,
+            lastCampaignName: campaign.name,
+            lastCampaignStatus: campaign.status,
+            lastCampaignAt: now,
+            whatsappContactedAt: now
+          },
+          { merge: true }
+        ).catch(() => {})
+      )
+    ).catch(() => {});
   } catch (err) {
     console.warn('Error guardando campaña en Firestore (guardado en caché local):', err);
   }
@@ -622,6 +647,7 @@ export async function handleInboundProspectReply(
   try {
     const snap = await getDocs(collection(db, OUTBOX_COLLECTION));
     const updates: Promise<void>[] = [];
+    const repliedLeadIds = new Set<string>();
 
     snap.forEach((docSnap) => {
       const item = docSnap.data() as WhatsAppOutboxItem;
@@ -633,6 +659,7 @@ export async function handleInboundProspectReply(
 
       if (item.status === 'dispatched') {
         repliedCount += 1;
+        if (item.leadId) repliedLeadIds.add(item.leadId);
         updates.push(
           setDoc(
             doc(db, OUTBOX_COLLECTION, docSnap.id),
@@ -662,6 +689,19 @@ export async function handleInboundProspectReply(
       }
     });
 
+    repliedLeadIds.forEach((leadId) => {
+      updates.push(
+        setDoc(
+          doc(db, LEADS_COLLECTION, leadId),
+          {
+            whatsappReplyStatus: 'replied',
+            whatsappRepliedAt: now
+          },
+          { merge: true }
+        )
+      );
+    });
+
     await Promise.all(updates);
   } catch (err) {
     console.warn('Error procesando interrupción Inbound en Firestore:', err);
@@ -671,18 +711,276 @@ export async function handleInboundProspectReply(
 }
 
 /**
- * Pausa o reanuda una campaña activa
+ * Sincroniza manualmente desde el Spread si un lead contestó o no contestó por WhatsApp
+ * tanto en la colección de leads de Vitality como en sus items de `whatsapp_outbox`.
+ */
+export async function syncLeadWhatsAppReplyStatus(
+  leadId: string,
+  normalizedPhone: string,
+  replyStatus: 'replied' | 'not_replied'
+): Promise<void> {
+  const now = Date.now();
+  const updates: Promise<void>[] = [];
+
+  if (leadId) {
+    updates.push(
+      setDoc(
+        doc(db, LEADS_COLLECTION, leadId),
+        {
+          whatsappReplyStatus: replyStatus,
+          whatsappRepliedAt: replyStatus === 'replied' ? now : null
+        },
+        { merge: true }
+      )
+    );
+  }
+
+  try {
+    const snap = await getDocs(collection(db, OUTBOX_COLLECTION));
+    const cleanPhone = normalizedPhone.replace(/\D/g, '');
+    snap.forEach((docSnap) => {
+      const item = docSnap.data() as WhatsAppOutboxItem;
+      const matches =
+        (leadId && item.leadId === leadId) ||
+        (cleanPhone && item.normalizedPhone === cleanPhone);
+      if (!matches) return;
+
+      if (replyStatus === 'replied' && (item.status === 'dispatched' || item.status === 'pending')) {
+        updates.push(
+          setDoc(
+            doc(db, OUTBOX_COLLECTION, docSnap.id),
+            {
+              status: item.status === 'dispatched' ? 'replied' : 'cancelled',
+              repliedAt: item.status === 'dispatched' ? now : item.repliedAt || null,
+              cancelledAt: item.status === 'pending' ? now : item.cancelledAt || null,
+              replySnippet:
+                item.status === 'dispatched'
+                  ? 'Marcado manualmente como Contestó desde Spread'
+                  : 'Follow-up cancelado porque el lead contestó',
+              updatedAt: now
+            },
+            { merge: true }
+          )
+        );
+      } else if (replyStatus === 'not_replied' && item.status === 'replied') {
+        updates.push(
+          setDoc(
+            doc(db, OUTBOX_COLLECTION, docSnap.id),
+            {
+              status: 'dispatched',
+              repliedAt: null,
+              updatedAt: now
+            },
+            { merge: true }
+          )
+        );
+      }
+    });
+  } catch (err) {
+    console.warn('Error sincronizando whatsapp_outbox en syncLeadWhatsAppReplyStatus:', err);
+  }
+
+  await Promise.all(updates).catch((err) =>
+    console.warn('Error en syncLeadWhatsAppReplyStatus:', err)
+  );
+}
+
+/**
+ * Pausa, reanuda, completa o anula una campaña y sincroniza la extensión y los mensajes outbox
  */
 export async function toggleCampaignStatus(campaignId: string, nextStatus: CampaignStatus): Promise<void> {
   try {
+    const now = Date.now();
     await setDoc(
       doc(db, CAMPAIGNS_COLLECTION, campaignId),
-      { status: nextStatus, updatedAt: Date.now() },
+      {
+        status: nextStatus,
+        ...(nextStatus === 'completed' ? { completedAt: now } : {}),
+        updatedAt: now
+      },
       { merge: true }
     );
+
+    if (nextStatus === 'paused') {
+      try {
+        const snap = await getDocs(
+          query(collection(db, OUTBOX_COLLECTION), where('campaignId', '==', campaignId))
+        );
+        const updates: Promise<void>[] = [];
+        const pausedItems: WhatsAppOutboxItem[] = [];
+        snap.forEach((d) => {
+          const item = { ...(d.data() as WhatsAppOutboxItem), id: d.id };
+          if (item.status === 'pending') {
+            pausedItems.push({ ...item, campaignStatus: 'paused' } as any);
+            updates.push(
+              setDoc(
+                doc(db, OUTBOX_COLLECTION, d.id),
+                { campaignStatus: 'paused', updatedAt: now },
+                { merge: true }
+              )
+            );
+          }
+        });
+        await Promise.all(updates);
+        if (typeof window !== 'undefined' && pausedItems.length > 0) {
+          window.postMessage(
+            {
+              type: 'VITALITY_TICKTOOL_PUSH_QUEUE',
+              items: pausedItems,
+              campaignId,
+              payload: { items: pausedItems, campaignId }
+            },
+            '*'
+          );
+        }
+      } catch (errSnap) {
+        console.warn('Error pausando items de outbox para campaña:', errSnap);
+      }
+    } else if (nextStatus === 'active') {
+      try {
+        const snap = await getDocs(
+          query(collection(db, OUTBOX_COLLECTION), where('campaignId', '==', campaignId))
+        );
+        const updates: Promise<void>[] = [];
+        const resumedItems: WhatsAppOutboxItem[] = [];
+        snap.forEach((d) => {
+          const item = { ...(d.data() as WhatsAppOutboxItem), id: d.id };
+          if (item.status === 'pending') {
+            resumedItems.push({ ...item, campaignStatus: 'active' } as any);
+            updates.push(
+              setDoc(
+                doc(db, OUTBOX_COLLECTION, d.id),
+                { campaignStatus: 'active', updatedAt: now },
+                { merge: true }
+              )
+            );
+          }
+        });
+        await Promise.all(updates);
+        if (typeof window !== 'undefined') {
+          window.postMessage(
+            {
+              type: 'VITALITY_TICKTOOL_PUSH_QUEUE',
+              items: resumedItems,
+              campaignId,
+              isPaused: false,
+              dispatchImmediately: true,
+              payload: {
+                items: resumedItems,
+                campaignId,
+                isPaused: false,
+                dispatchImmediately: true
+              }
+            },
+            '*'
+          );
+          window.postMessage({ type: 'VITALITY_TICKTOOL_TOGGLE_PAUSE', isPaused: false }, '*');
+        }
+      } catch (errSnap) {
+        console.warn('Error reanudando items de outbox:', errSnap);
+      }
+    } else if (nextStatus === 'cancelled') {
+      if (typeof window !== 'undefined') {
+        window.postMessage({ type: 'VITALITY_TICKTOOL_CANCEL_CAMPAIGN', campaignId }, '*');
+      }
+      try {
+        const snap = await getDocs(
+          query(collection(db, OUTBOX_COLLECTION), where('campaignId', '==', campaignId))
+        );
+        const updates: Promise<void>[] = [];
+        snap.forEach((d) => {
+          const item = d.data() as WhatsAppOutboxItem;
+          if (item.status === 'pending') {
+            updates.push(
+              setDoc(
+                doc(db, OUTBOX_COLLECTION, d.id),
+                {
+                  status: 'cancelled',
+                  campaignStatus: 'cancelled',
+                  cancelledAt: now,
+                  replySnippet: 'Campaña anulada por el usuario',
+                  updatedAt: now
+                },
+                { merge: true }
+              )
+            );
+          }
+        });
+        await Promise.all(updates);
+      } catch (errSnap) {
+        console.warn('Error cancelando items de outbox para campaña:', errSnap);
+      }
+    }
   } catch (err) {
     console.warn('Error cambiando estado de campaña:', err);
   }
+}
+
+/**
+ * Parada de Emergencia: Pausa y anula TODAS las campañas activas/programadas,
+ * cancela todos los mensajes pendientes en cola y congela la extensión de Chrome.
+ */
+export async function cancelAllCampaignsAndHaltDispatcher(): Promise<{
+  cancelledCampaigns: number;
+  cancelledItems: number;
+}> {
+  let cancelledCampaigns = 0;
+  let cancelledItems = 0;
+  const now = Date.now();
+
+  try {
+    if (typeof window !== 'undefined') {
+      window.postMessage({ type: 'VITALITY_TICKTOOL_TOGGLE_PAUSE', isPaused: true }, '*');
+      window.postMessage({ type: 'VITALITY_TICKTOOL_CANCEL_ALL' }, '*');
+    }
+
+    const campSnap = await getDocs(collection(db, CAMPAIGNS_COLLECTION));
+    const campUpdates: Promise<void>[] = [];
+    campSnap.forEach((d) => {
+      const camp = d.data() as WhatsAppCampaign;
+      if (camp.status === 'active' || camp.status === 'scheduled') {
+        cancelledCampaigns++;
+        campUpdates.push(
+          setDoc(
+            doc(db, CAMPAIGNS_COLLECTION, d.id),
+            { status: 'paused', updatedAt: now },
+            { merge: true }
+          )
+        );
+      }
+    });
+    await Promise.all(campUpdates);
+
+    const outboxSnap = await getDocs(collection(db, OUTBOX_COLLECTION));
+    const outboxUpdates: Promise<void>[] = [];
+    outboxSnap.forEach((d) => {
+      const item = d.data() as WhatsAppOutboxItem;
+      if (item.status === 'pending') {
+        cancelledItems++;
+        outboxUpdates.push(
+          setDoc(
+            doc(db, OUTBOX_COLLECTION, d.id),
+            {
+              status: 'cancelled',
+              cancelledAt: now,
+              replySnippet: 'Campaña anulada por el usuario (Parada de Emergencia)',
+              updatedAt: now
+            },
+            { merge: true }
+          )
+        );
+      }
+    });
+    await Promise.all(outboxUpdates);
+
+    try {
+      localStorage.removeItem(LS_OUTBOX_BACKUP);
+    } catch (_) {}
+  } catch (err) {
+    console.warn('Error en parada de emergencia de campañas:', err);
+  }
+
+  return { cancelledCampaigns, cancelledItems };
 }
 
 /**
@@ -697,6 +995,29 @@ export async function deleteCampaignAndOutbox(campaignId: string): Promise<void>
     await Promise.all(deletions);
   } catch (err) {
     console.warn('Error eliminando campaña:', err);
+  }
+}
+
+/**
+ * Elimina un mensaje individual de la cola outbox en Firestore
+ */
+export async function deleteOutboxItem(outboxId: string): Promise<void> {
+  try {
+    await deleteDoc(doc(db, OUTBOX_COLLECTION, outboxId));
+  } catch (err) {
+    console.warn('Error eliminando mensaje individual de outbox:', err);
+  }
+}
+
+/**
+ * Elimina múltiples mensajes de la cola outbox en Firestore
+ */
+export async function deleteMultipleOutboxItems(outboxIds: string[]): Promise<void> {
+  try {
+    const deletions = outboxIds.map((id) => deleteDoc(doc(db, OUTBOX_COLLECTION, id)));
+    await Promise.all(deletions);
+  } catch (err) {
+    console.warn('Error eliminando múltiples mensajes de outbox:', err);
   }
 }
 
