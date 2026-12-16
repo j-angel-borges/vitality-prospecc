@@ -47,6 +47,7 @@ export interface LeadData {
 
   // Datos extendidos de Ficha de Cliente (Venta Cerrada / Hy Cite)
   numeroCliente?: string;
+  firstName?: string;
   apellido?: string;
   provincia?: string;
   direccion?: string;

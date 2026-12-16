@@ -25,7 +25,8 @@ import { LeadData } from "@/app/actions/leads"
 import { PlaceHolderImages } from "@/lib/placeholder-images"
 
 const formSchema = z.object({
-  fullName: z.string().min(3, "Nombre es muy corto"),
+  firstName: z.string().trim().min(2, "Ingresa tu nombre"),
+  lastName: z.string().trim().min(2, "Ingresa tu apellido"),
   phoneNumber: z.string().min(8, "Número de celular inválido"),
   district: z.string().min(2, "Distrito es requerido"),
   salesRep: z.string().min(1, "Seleccione un asignado"),
@@ -43,7 +44,8 @@ export function FormSlide({ data, onUpdate, onNext }: FormSlideProps) {
   const form = useForm<z.infer<typeof formSchema>>({
     resolver: zodResolver(formSchema),
     defaultValues: {
-      fullName: data.fullName,
+      firstName: data.firstName || "",
+      lastName: data.lastName || "",
       phoneNumber: data.phoneNumber,
       district: data.district,
       salesRep: data.salesRep,
@@ -51,7 +53,16 @@ export function FormSlide({ data, onUpdate, onNext }: FormSlideProps) {
   })
 
   function onSubmit(values: z.infer<typeof formSchema>) {
-    onUpdate(values)
+    const cleanFirst = values.firstName.trim()
+    const cleanLast = values.lastName.trim()
+    onUpdate({
+      firstName: cleanFirst,
+      lastName: cleanLast,
+      fullName: `${cleanFirst} ${cleanLast}`.trim(),
+      phoneNumber: values.phoneNumber.trim(),
+      district: values.district.trim(),
+      salesRep: values.salesRep,
+    })
     onNext()
   }
 
@@ -84,16 +95,37 @@ export function FormSlide({ data, onUpdate, onNext }: FormSlideProps) {
         <div className="w-full max-w-xl px-4 pb-8">
           <Form {...form}>
             <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-3.5 sm:space-y-6 bg-white/95 p-4 sm:p-8 rounded-2xl sm:rounded-3xl shadow-2xl backdrop-blur-sm">
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3 sm:gap-5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-5">
                 <FormField
                   control={form.control}
-                  name="fullName"
+                  name="firstName"
                   render={({ field }) => (
                     <FormItem>
-                      <FormLabel className="text-xs sm:text-sm font-bold text-primary">Nombre Completo</FormLabel>
+                      <FormLabel className="text-xs sm:text-sm font-bold text-primary">Nombre</FormLabel>
                       <FormControl>
                         <Input 
-                          placeholder="Ej. Juan Pérez" 
+                          placeholder="Ej. María" 
+                          {...field} 
+                          className="h-11 sm:h-13 text-base sm:text-sm bg-white border-primary/20 rounded-xl px-3 sm:px-4" 
+                        />
+                      </FormControl>
+                      <p className="text-[11px] leading-snug text-slate-500">
+                        Usaremos solo tu primer nombre para tu contacto directo
+                      </p>
+                      <FormMessage className="text-xs" />
+                    </FormItem>
+                  )}
+                />
+
+                <FormField
+                  control={form.control}
+                  name="lastName"
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel className="text-xs sm:text-sm font-bold text-primary">Apellido</FormLabel>
+                      <FormControl>
+                        <Input 
+                          placeholder="Ej. Pérez" 
                           {...field} 
                           className="h-11 sm:h-13 text-base sm:text-sm bg-white border-primary/20 rounded-xl px-3 sm:px-4" 
                         />
@@ -144,7 +176,7 @@ export function FormSlide({ data, onUpdate, onNext }: FormSlideProps) {
                   control={form.control}
                   name="salesRep"
                   render={({ field }) => (
-                    <FormItem>
+                    <FormItem className="sm:col-span-2">
                       <FormLabel className="text-xs sm:text-sm font-bold text-primary">Asignado</FormLabel>
                       <Select onValueChange={field.onChange} defaultValue={field.value}>
                         <FormControl>

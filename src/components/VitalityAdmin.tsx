@@ -87,6 +87,7 @@ export type ColumnKey =
   | 'distrito'
   | 'observaciones'
   | 'estadoCrm'
+  | 'assignedRep'
   | 'timestamp'
   | 'edadHijos'
   | 'nivelPreocupacion'
@@ -1054,7 +1055,7 @@ export const normalizeTitleCase = (str: string): string => {
 
 // ─── Componente Popover de Filtro Tipo Google Sheets ─────────────────────────
 interface ColumnFilterPopoverProps {
-  columnKey: 'gestCall' | 'distrito' | 'estadoCrm';
+  columnKey: 'gestCall' | 'distrito' | 'estadoCrm' | 'timestamp';
   columnLabel: string;
   uniqueValues: string[];
   selectedValues: string[];
@@ -1675,6 +1676,7 @@ export const VitalityAdmin: React.FC<Props> = ({ leads, onClose, onUpdateLead, o
   const [isBatchModalOpen, setIsBatchModalOpen] = useState(false);
   const [isAddLeadModalOpen, setIsAddLeadModalOpen] = useState(false);
   const [newLeadNombre, setNewLeadNombre] = useState('');
+  const [newLeadApellido, setNewLeadApellido] = useState('');
   const [newLeadCelular, setNewLeadCelular] = useState('');
   const [newLeadDistrito, setNewLeadDistrito] = useState('');
   const [newLeadObs, setNewLeadObs] = useState('');
@@ -2287,8 +2289,8 @@ export const VitalityAdmin: React.FC<Props> = ({ leads, onClose, onUpdateLead, o
     });
   }, [categoryLeads, selectedRep, visibleTabs, currentUser, userProfile]);
 
-  const getLeadDateKey = (lead: Lead): string => {
-    const ts = lead.timestamp;
+  const getLeadDateKey = (lead: LeadData): string => {
+    const ts: any = lead.timestamp;
     if (!ts) return '';
     let dateObj: Date | null = null;
     if (typeof (ts as any).toDate === 'function') {
@@ -4737,7 +4739,10 @@ export const VitalityAdmin: React.FC<Props> = ({ leads, onClose, onUpdateLead, o
           justifyContent: 'center',
           padding: '16px'
         }}
-        onClick={() => setIsAddLeadModalOpen(false)}
+        onClick={() => {
+          setIsAddLeadModalOpen(false);
+          setNewLeadApellido('');
+        }}
       >
         <div
           style={{
@@ -4760,7 +4765,10 @@ export const VitalityAdmin: React.FC<Props> = ({ leads, onClose, onUpdateLead, o
             </h3>
             <button
               type="button"
-              onClick={() => setIsAddLeadModalOpen(false)}
+              onClick={() => {
+                setIsAddLeadModalOpen(false);
+                setNewLeadApellido('');
+              }}
               style={{
                 border: 'none',
                 background: isDark ? '#334155' : '#E2E8F0',
@@ -4777,21 +4785,44 @@ export const VitalityAdmin: React.FC<Props> = ({ leads, onClose, onUpdateLead, o
             </button>
           </div>
 
-          <input
-            type="text"
-            placeholder="Nombre completo *"
-            value={newLeadNombre}
-            onChange={(e) => setNewLeadNombre(e.target.value)}
-            style={{
-              padding: '10px 12px',
-              borderRadius: '10px',
-              border: isDark ? '1.5px solid #334155' : '1.5px solid #CBD5E1',
-              background: isDark ? '#1E293B' : '#F8FAFC',
-              color: isDark ? '#F1F5F9' : '#0F172A',
-              fontSize: '0.88rem',
-              outline: 'none'
-            }}
-          />
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
+            <input
+              type="text"
+              placeholder="Nombre *"
+              value={newLeadNombre}
+              onChange={(e) => setNewLeadNombre(e.target.value)}
+              style={{
+                width: '100%',
+                minWidth: 0,
+                padding: '10px 12px',
+                borderRadius: '10px',
+                border: isDark ? '1.5px solid #334155' : '1.5px solid #CBD5E1',
+                background: isDark ? '#1E293B' : '#F8FAFC',
+                color: isDark ? '#F1F5F9' : '#0F172A',
+                fontSize: '0.88rem',
+                outline: 'none',
+                boxSizing: 'border-box'
+              }}
+            />
+            <input
+              type="text"
+              placeholder="Apellido"
+              value={newLeadApellido}
+              onChange={(e) => setNewLeadApellido(e.target.value)}
+              style={{
+                width: '100%',
+                minWidth: 0,
+                padding: '10px 12px',
+                borderRadius: '10px',
+                border: isDark ? '1.5px solid #334155' : '1.5px solid #CBD5E1',
+                background: isDark ? '#1E293B' : '#F8FAFC',
+                color: isDark ? '#F1F5F9' : '#0F172A',
+                fontSize: '0.88rem',
+                outline: 'none',
+                boxSizing: 'border-box'
+              }}
+            />
+          </div>
           <input
             type="tel"
             placeholder="Celular / WhatsApp *"
@@ -5003,6 +5034,8 @@ export const VitalityAdmin: React.FC<Props> = ({ leads, onClose, onUpdateLead, o
                       : (userProfile?.assignedRepName && userProfile.assignedRepName !== 'ALL'
                           ? userProfile.assignedRepName
                           : (userProfile?.displayName || 'Jangel')));
+                const cleanFirst = newLeadNombre.trim();
+                const cleanLast = newLeadApellido.trim();
                 const newLeadObj: LeadData = {
                   id: newId,
                   nivelPreocupacion: '',
@@ -5011,7 +5044,9 @@ export const VitalityAdmin: React.FC<Props> = ({ leads, onClose, onUpdateLead, o
                   preguntaCondicional: '',
                   respuestaCondicional: '',
                   interesSolucion: '',
-                  nombreMadre: newLeadNombre.trim(),
+                  firstName: cleanFirst,
+                  apellido: cleanLast,
+                  nombreMadre: [cleanFirst, cleanLast].filter(Boolean).join(' '),
                   celular: newLeadCelular.trim(),
                   distrito: newLeadDistrito.trim(),
                   observaciones: newLeadObs.trim(),
@@ -5032,6 +5067,7 @@ export const VitalityAdmin: React.FC<Props> = ({ leads, onClose, onUpdateLead, o
                 }
                 setActiveTab(targetTab);
                 setNewLeadNombre('');
+                setNewLeadApellido('');
                 setNewLeadCelular('');
                 setNewLeadDistrito('');
                 setNewLeadObs('');
@@ -5069,7 +5105,6 @@ export const VitalityAdmin: React.FC<Props> = ({ leads, onClose, onUpdateLead, o
       currentTab={activeTab === '__ALL__' ? 'Expo M (JA)' : activeTab}
       sheetTabs={sheetTabs.filter((t) => t !== 'simul' || userProfile?.role === 'ultra_admin' || currentUser?.email === 'mipropiadinastia@gmail.com')}
       availableTabs={sheetTabs.filter((t) => t !== 'simul' || userProfile?.role === 'ultra_admin' || currentUser?.email === 'mipropiadinastia@gmail.com')}
-      recTabs={allRecTabs}
       isDark={isDark}
       onImportLeads={async (newLeads) => {
         const targetTab = activeTab === '__ALL__' ? 'Expo M (JA)' : activeTab;
