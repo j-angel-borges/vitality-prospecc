@@ -14,19 +14,47 @@ import {
   subscribeToCampaigns,
   subscribeToOutbox,
   updateOutboxItemStatus,
+  deleteOutboxItem,
+  deleteMultipleOutboxItems,
   handleInboundProspectReply,
   toggleCampaignStatus,
+  cancelAllCampaignsAndHaltDispatcher,
   deleteCampaignAndOutbox,
   addContactConversationEntry
 } from '@/services/whatsappCampaigns';
+
+export interface ExcludedCampaignFilterEntry {
+  campaignId: string;
+  campaignName: string;
+  leadIds: string[];
+  phones: string[];
+}
+
+export interface CampaignPreviewFilterConfig {
+  applyToSpread: boolean;
+  status: 'all' | 'completed' | 'active' | 'scheduled' | 'paused' | 'cancelled';
+  dateSort: 'desc' | 'asc'; // desc = mayor a menor (más reciente), asc = menor a mayor
+  sheetTab: string; // 'all' | nombre de pestaña
+  replyStatus: 'all' | 'replied' | 'not_replied';
+}
+
+export const DEFAULT_CAMPAIGN_PREVIEW_FILTER: CampaignPreviewFilterConfig = {
+  applyToSpread: false,
+  status: 'all',
+  dateSort: 'desc',
+  sheetTab: 'all',
+  replyStatus: 'all'
+};
 
 interface TickToolModalProps {
   leads: LeadData[];
   filteredLeads?: LeadData[];
   sheetTabs?: string[];
+  allowedTabs?: string[];
   preselectedLeadIds?: string[];
   initialSourceTab?: string;
   activeSourceTab?: string;
+  initialSection?: 'wizard' | 'queue' | 'preview';
   isStandalone?: boolean;
   isDark?: boolean;
   currentUserProfile?: CrmUserProfile | null;
@@ -35,6 +63,14 @@ interface TickToolModalProps {
   onOpenWhatsAppAccountModal?: () => void;
   onClose?: () => void;
   onAddManualLead?: (lead: LeadData) => void;
+  includedCampaignIds?: string[];
+  onToggleIncludeCampaign?: (entry: ExcludedCampaignFilterEntry) => void;
+  onClearIncludedCampaigns?: () => void;
+  excludedCampaignIds?: string[];
+  onToggleExcludeCampaign?: (entry: ExcludedCampaignFilterEntry) => void;
+  onClearExcludedCampaigns?: () => void;
+  campaignPreviewFilter?: CampaignPreviewFilterConfig;
+  onChangeCampaignPreviewFilter?: (next: CampaignPreviewFilterConfig) => void;
 }
 
 const toLocalDateTimeInputValue = (epochMs: number): string => {
@@ -237,6 +273,17 @@ const SvgIcon = {
     <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
       <polyline points="20 6 9 17 4 12" />
     </svg>
+  ),
+  Filter: () => (
+    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+      <polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3" />
+    </svg>
+  ),
+  EyeOff: () => (
+    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24" />
+      <line x1="1" y1="1" x2="23" y2="23" />
+    </svg>
   )
 };
 
@@ -310,9 +357,11 @@ export const TickToolModal: React.FC<TickToolModalProps> = ({
   leads,
   filteredLeads,
   sheetTabs = DEFAULT_SHEET_TABS,
+  allowedTabs,
   preselectedLeadIds = [],
   initialSourceTab = VITALITY_DEFAULT_FALLBACK_TAB,
   activeSourceTab,
+  initialSection = 'wizard',
   isStandalone = false,
   isDark = false,
   currentUserProfile,
@@ -320,10 +369,48 @@ export const TickToolModal: React.FC<TickToolModalProps> = ({
   effectiveWhatsAppDisplay = '',
   onOpenWhatsAppAccountModal,
   onClose,
-  onAddManualLead
+  onAddManualLead,
+  includedCampaignIds = [],
+  onToggleIncludeCampaign,
+  onClearIncludedCampaigns,
+  excludedCampaignIds = [],
+  onToggleExcludeCampaign,
+  onClearExcludedCampaigns,
+  campaignPreviewFilter,
+  onChangeCampaignPreviewFilter
 }) => {
   // Top navigation tabs: Wizard | Outbox Queue | Extension Preview
-  const [activeSection, setActiveSection] = useState<'wizard' | 'queue' | 'preview'>('wizard');
+  const [activeSection, setActiveSection] = useState<'wizard' | 'queue' | 'preview'>(initialSection);
+  const [showAllCampaigns, setShowAllCampaigns] = useState<boolean>(false);
+  const [localPreviewFilter, setLocalPreviewFilter] = useState<CampaignPreviewFilterConfig>(
+    DEFAULT_CAMPAIGN_PREVIEW_FILTER
+  );
+
+  const activePreviewFilter = campaignPreviewFilter || localPreviewFilter;
+  const updatePreviewFilter = (patch: Partial<CampaignPreviewFilterConfig>) => {
+    const next: CampaignPreviewFilterConfig = { ...activePreviewFilter, ...patch };
+    if (onChangeCampaignPreviewFilter) {
+      onChangeCampaignPreviewFilter(next);
+    } else {
+      setLocalPreviewFilter(next);
+    }
+  };
+
+  const hasActivePreviewCriteria =
+    activePreviewFilter.status !== 'all' ||
+    activePreviewFilter.sheetTab !== 'all' ||
+    activePreviewFilter.replyStatus !== 'all' ||
+    activePreviewFilter.dateSort !== 'desc';
+
+  const includedCampaignIdSet = useMemo(
+    () => new Set<string>(Array.isArray(includedCampaignIds) ? includedCampaignIds : []),
+    [includedCampaignIds]
+  );
+
+  const excludedCampaignIdSet = useMemo(
+    () => new Set<string>(Array.isArray(excludedCampaignIds) ? excludedCampaignIds : []),
+    [excludedCampaignIds]
+  );
   const [useSpreadFilteredLeads, setUseSpreadFilteredLeads] = useState<boolean>(Boolean(filteredLeads));
   const [isColumnMenuOpen, setIsColumnMenuOpen] = useState<boolean>(false);
   const [visibleExtraCols, setVisibleExtraCols] = useState<ExtraAudienceColumn[]>(() => {
@@ -1565,14 +1652,124 @@ export const TickToolModal: React.FC<TickToolModalProps> = ({
         if (archived) return false;
         if (outboxStatusFilter !== 'all' && item.status !== outboxStatusFilter) return false;
       }
-      if (outboxCampaignFilter !== 'all' && item.campaignId !== outboxCampaignFilter) return false;
+      if (includedCampaignIdSet.size > 0) {
+        if (!includedCampaignIdSet.has(item.campaignId)) return false;
+      } else if (outboxCampaignFilter !== 'all' && item.campaignId !== outboxCampaignFilter) {
+        return false;
+      }
       if (q) {
         const hay = `${item.displayName || ''} ${item.normalizedPhone || ''} ${item.renderedMessage || ''} ${campaignTitleMap[item.campaignId] || ''}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
     });
-  }, [scopedOutbox, archivedOutboxIds, outboxStatusFilter, outboxCampaignFilter, outboxSearch, campaignTitleMap]);
+  }, [scopedOutbox, archivedOutboxIds, outboxStatusFilter, outboxCampaignFilter, includedCampaignIdSet, outboxSearch, campaignTitleMap]);
+
+  // Pestañas disponibles para el selector sheetTab (limitadas a allowedTabs si viene definido)
+  const availableSheetTabsForFilter = useMemo(() => {
+    if (Array.isArray(allowedTabs) && allowedTabs.length > 0) {
+      return Array.from(new Set(allowedTabs.map((t) => String(t || '').trim()).filter(Boolean)));
+    }
+    const tabSet = new Set<string>(sheetTabs.map((t) => String(t || '').trim()).filter(Boolean));
+    scopedCampaigns.forEach((c) => {
+      if (Array.isArray(c.originTabs)) {
+        c.originTabs.forEach((t) => {
+          const clean = String(t || '').trim();
+          if (clean) tabSet.add(clean);
+        });
+      } else if (c.audienceSource && c.audienceSource !== '__ALL__' && c.audienceSource !== '__MANUAL__') {
+        tabSet.add(c.audienceSource);
+      }
+    });
+    return Array.from(tabSet);
+  }, [allowedTabs, sheetTabs, scopedCampaigns]);
+
+  // Construye el payload de exclusión/inclusión para sincronizar contactos de una campaña con el Spread
+  const buildCampaignExclusionEntry = (cmp: WhatsAppCampaign): ExcludedCampaignFilterEntry => {
+    const campOutboxItems = outbox.filter((o) => o.campaignId === cmp.id);
+    const leadIdSet = new Set<string>(Array.isArray(cmp.selectedLeadIds) ? cmp.selectedLeadIds.filter(Boolean) : []);
+    const phoneSet = new Set<string>();
+
+    campOutboxItems.forEach((o) => {
+      if (o.leadId) leadIdSet.add(o.leadId);
+      const norm = normalizePeruPhone(o.normalizedPhone || o.phone).normalized;
+      if (norm) phoneSet.add(norm);
+    });
+
+    if (leadIdSet.size > 0) {
+      allLeads.forEach((l) => {
+        if (leadIdSet.has(l.id)) {
+          const norm = normalizePeruPhone(l.celular).normalized;
+          if (norm) phoneSet.add(norm);
+        }
+      });
+    }
+
+    return {
+      campaignId: cmp.id,
+      campaignName: cmp.name || 'Campaña',
+      leadIds: Array.from(leadIdSet),
+      phones: Array.from(phoneSet)
+    };
+  };
+
+  // Campañas filtradas y ordenadas según activePreviewFilter
+  const filteredScopedCampaigns = useMemo(() => {
+    const allowedTabSet =
+      Array.isArray(allowedTabs) && allowedTabs.length > 0
+        ? new Set(allowedTabs.map((t) => String(t || '').trim().toLowerCase()))
+        : null;
+
+    const list = scopedCampaigns.filter((cmp) => {
+      const st = campaignOutboxStats.get(cmp.id);
+      const pendingCount = st?.pending || 0;
+      const totalCount = st?.total || cmp.totalMessagesQueued || 0;
+      const effectiveStatus =
+        cmp.status === 'cancelled'
+          ? 'cancelled'
+          : cmp.status === 'paused'
+          ? 'paused'
+          : cmp.status === 'completed' || (totalCount > 0 && pendingCount === 0 && (st?.dispatched || 0) + (st?.replied || 0) > 0)
+          ? 'completed'
+          : cmp.status;
+
+      if (activePreviewFilter.status !== 'all' && effectiveStatus !== activePreviewFilter.status) {
+        return false;
+      }
+
+      const cmpTabs = Array.isArray(cmp.originTabs) && cmp.originTabs.length > 0
+        ? cmp.originTabs
+        : cmp.audienceSource && cmp.audienceSource !== '__ALL__' && cmp.audienceSource !== '__MANUAL__'
+        ? [cmp.audienceSource]
+        : [];
+
+      if (allowedTabSet && cmpTabs.length > 0) {
+        const hasAllowed = cmpTabs.some((t) => allowedTabSet.has(String(t || '').trim().toLowerCase()));
+        if (!hasAllowed) return false;
+      }
+
+      if (activePreviewFilter.sheetTab !== 'all') {
+        const targetTab = activePreviewFilter.sheetTab.trim().toLowerCase();
+        const matchesTab = cmpTabs.some((t) => String(t || '').trim().toLowerCase() === targetTab);
+        if (!matchesTab) return false;
+      }
+
+      if (activePreviewFilter.replyStatus === 'replied') {
+        if ((st?.replied || 0) === 0) return false;
+      } else if (activePreviewFilter.replyStatus === 'not_replied') {
+        if ((st?.replied || 0) > 0) return false;
+      }
+
+      return true;
+    });
+
+    list.sort((a, b) => {
+      const diff = (b.createdAt || 0) - (a.createdAt || 0);
+      return activePreviewFilter.dateSort === 'asc' ? -diff : diff;
+    });
+
+    return list;
+  }, [scopedCampaigns, campaignOutboxStats, activePreviewFilter, allowedTabs]);
 
   // Alerta preventiva "Texto primero" cuando se adjunta media a leads fríos
   const coldLeadsInSelectionCount = useMemo(() => {
@@ -1605,6 +1802,64 @@ export const TickToolModal: React.FC<TickToolModalProps> = ({
       ids.forEach((id) => n.delete(id));
       return n;
     });
+  };
+
+  const handleDeleteOutboxItem = async (itemId: string) => {
+    if (!window.confirm('¿Eliminar definitivamente este mensaje de la cola?')) return;
+    const nextOutbox = outbox.filter((o) => o.id !== itemId);
+    setOutbox(nextOutbox);
+    setSelectedOutboxIds((prev) => {
+      const n = new Set(prev);
+      n.delete(itemId);
+      return n;
+    });
+    try {
+      await deleteOutboxItem(itemId);
+      window.postMessage(
+        {
+          type: 'VITALITY_TICKTOOL_PUSH_QUEUE',
+          items: nextOutbox,
+          payload: { items: nextOutbox }
+        },
+        '*'
+      );
+      showToast('Mensaje eliminado de la cola');
+    } catch (err) {
+      console.warn('Error eliminando mensaje de la cola:', err);
+      showToast('Error al eliminar mensaje');
+    }
+  };
+
+  const handleDeleteOutboxIds = async (idsToDelete: string[]) => {
+    if (idsToDelete.length === 0) return;
+    if (!window.confirm(`¿Eliminar definitivamente ${idsToDelete.length} mensaje(s) de la cola?`)) return;
+    const deleteSet = new Set(idsToDelete);
+    const nextOutbox = outbox.filter((o) => !deleteSet.has(o.id));
+    setOutbox(nextOutbox);
+    setSelectedOutboxIds(new Set());
+    try {
+      await deleteMultipleOutboxItems(idsToDelete);
+      window.postMessage(
+        {
+          type: 'VITALITY_TICKTOOL_PUSH_QUEUE',
+          items: nextOutbox,
+          payload: { items: nextOutbox }
+        },
+        '*'
+      );
+      showToast(`${idsToDelete.length} mensaje(s) eliminados de la cola`);
+    } catch (err) {
+      console.warn('Error eliminando mensajes de la cola:', err);
+      showToast('Error al eliminar mensajes');
+    }
+  };
+
+  const handleEmergencyHaltAll = async () => {
+    if (!window.confirm('⚠️ PARADA DE EMERGENCIA: ¿Pausar todas las campañas y cancelar todos los mensajes pendientes en cola?')) {
+      return;
+    }
+    const res = await cancelAllCampaignsAndHaltDispatcher();
+    showToast(`Parada ejecutada: ${res.cancelledCampaigns} campañas pausadas, ${res.cancelledItems} mensajes cancelados`);
   };
 
   const contentNode = (
@@ -3747,8 +4002,97 @@ export const TickToolModal: React.FC<TickToolModalProps> = ({
             {scopedCampaigns.length > 0 && (
               <div style={{ background: '#FFFFFF', padding: '14px', borderRadius: '12px', border: '1px solid #E2E8F0' }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '10px' }}>
-                  <div style={{ fontSize: '0.84rem', fontWeight: 800, color: '#0F172A', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                    <SvgIcon.Folder /> {isAdminRole ? `Campañas del Equipo: ${scopedCampaigns.length}` : `Mis Campañas: ${scopedCampaigns.length}`}
+                  <div style={{ fontSize: '0.84rem', fontWeight: 800, color: '#0F172A', display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                      <SvgIcon.Folder /> {isAdminRole ? `Campañas del Equipo: ${filteredScopedCampaigns.length}/${scopedCampaigns.length}` : `Mis Campañas: ${filteredScopedCampaigns.length}/${scopedCampaigns.length}`}
+                    </span>
+                    {includedCampaignIds.length > 0 && (
+                      <span
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '5px',
+                          padding: '2px 8px',
+                          borderRadius: '999px',
+                          background: '#10B981',
+                          color: '#FFFFFF',
+                          fontSize: '0.7rem',
+                          fontWeight: 800,
+                          border: '1px solid #059669'
+                        }}
+                        title="Campañas filtradas"
+                      >
+                        <SvgIcon.Filter />
+                        <span>Filtradas ({includedCampaignIds.length})</span>
+                        {onClearIncludedCampaigns && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onClearIncludedCampaigns();
+                              setOutboxCampaignFilter('all');
+                              showToast('Filtro de campañas limpiado');
+                            }}
+                            style={{
+                              border: 'none',
+                              background: 'rgba(255,255,255,0.22)',
+                              color: '#FFFFFF',
+                              borderRadius: '4px',
+                              padding: '0 4px',
+                              fontSize: '0.66rem',
+                              fontWeight: 800,
+                              cursor: 'pointer',
+                              lineHeight: 1.3
+                            }}
+                            title="Quitar filtro"
+                          >
+                            ✕
+                          </button>
+                        )}
+                      </span>
+                    )}
+                    {excludedCampaignIds.length > 0 && (
+                      <span
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '5px',
+                          padding: '2px 8px',
+                          borderRadius: '999px',
+                          background: '#059669',
+                          color: '#FFFFFF',
+                          fontSize: '0.7rem',
+                          fontWeight: 800,
+                          border: '1px solid #047857'
+                        }}
+                        title="Campañas excluidas"
+                      >
+                        <SvgIcon.EyeOff />
+                        <span>Excluidas ({excludedCampaignIds.length})</span>
+                        {onClearExcludedCampaigns && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onClearExcludedCampaigns();
+                              showToast('Exclusiones de campañas limpiadas');
+                            }}
+                            style={{
+                              border: 'none',
+                              background: 'rgba(255,255,255,0.22)',
+                              color: '#FFFFFF',
+                              borderRadius: '4px',
+                              padding: '0 4px',
+                              fontSize: '0.66rem',
+                              fontWeight: 800,
+                              cursor: 'pointer',
+                              lineHeight: 1.3
+                            }}
+                            title="Quitar exclusiones"
+                          >
+                            ✕
+                          </button>
+                        )}
+                      </span>
+                    )}
                   </div>
                   {isAdminRole && uniqueSenders.length > 1 && (
                     <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
@@ -3776,13 +4120,206 @@ export const TickToolModal: React.FC<TickToolModalProps> = ({
                     </div>
                   )}
                 </div>
+
+                {/* Barra de Filtros Sincronizados (Cola <-> Spread) */}
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '7px',
+                    flexWrap: 'wrap',
+                    background: '#F8FAFC',
+                    padding: '8px 10px',
+                    borderRadius: '10px',
+                    border: activePreviewFilter.applyToSpread ? '1.5px solid #10B981' : '1px solid #E2E8F0',
+                    marginBottom: '10px'
+                  }}
+                >
+                  {/* 1. Estado de campaña */}
+                  <select
+                    value={activePreviewFilter.status}
+                    onChange={(e) =>
+                      updatePreviewFilter({
+                        status: e.target.value as CampaignPreviewFilterConfig['status']
+                      })
+                    }
+                    style={{
+                      padding: '5px 8px',
+                      borderRadius: '7px',
+                      border: '1px solid #CBD5E1',
+                      fontSize: '0.72rem',
+                      fontWeight: 700,
+                      color: '#0F172A',
+                      background: '#FFFFFF'
+                    }}
+                    title="Filtrar estado"
+                  >
+                    <option value="all">Estado: Todos</option>
+                    <option value="completed">Finalizadas</option>
+                    <option value="active">Activas</option>
+                    <option value="scheduled">Programadas</option>
+                    <option value="paused">Pausadas</option>
+                    <option value="cancelled">Canceladas</option>
+                  </select>
+
+                  {/* 2. Orden por fecha */}
+                  <select
+                    value={activePreviewFilter.dateSort}
+                    onChange={(e) =>
+                      updatePreviewFilter({
+                        dateSort: e.target.value as CampaignPreviewFilterConfig['dateSort']
+                      })
+                    }
+                    style={{
+                      padding: '5px 8px',
+                      borderRadius: '7px',
+                      border: '1px solid #CBD5E1',
+                      fontSize: '0.72rem',
+                      fontWeight: 700,
+                      color: '#0F172A',
+                      background: '#FFFFFF'
+                    }}
+                    title="Ordenar fecha"
+                  >
+                    <option value="desc">Fecha: Más recientes</option>
+                    <option value="asc">Fecha: Más antiguas</option>
+                  </select>
+
+                  {/* 3. Pestaña origen (limitada a allowedTabs si viene definido) */}
+                  <select
+                    value={
+                      activePreviewFilter.sheetTab !== 'all' &&
+                      !availableSheetTabsForFilter.includes(activePreviewFilter.sheetTab)
+                        ? 'all'
+                        : activePreviewFilter.sheetTab
+                    }
+                    onChange={(e) => updatePreviewFilter({ sheetTab: e.target.value })}
+                    style={{
+                      padding: '5px 8px',
+                      borderRadius: '7px',
+                      border: '1px solid #CBD5E1',
+                      fontSize: '0.72rem',
+                      fontWeight: 700,
+                      color: '#0F172A',
+                      background: '#FFFFFF',
+                      maxWidth: '170px'
+                    }}
+                    title="Filtrar pestaña"
+                  >
+                    <option value="all">Pestaña: Todas</option>
+                    {availableSheetTabsForFilter.map((tab) => (
+                      <option key={tab} value={tab}>
+                        {tab}
+                      </option>
+                    ))}
+                  </select>
+
+                  {/* 4. Respuestas */}
+                  <select
+                    value={activePreviewFilter.replyStatus}
+                    onChange={(e) =>
+                      updatePreviewFilter({
+                        replyStatus: e.target.value as CampaignPreviewFilterConfig['replyStatus']
+                      })
+                    }
+                    style={{
+                      padding: '5px 8px',
+                      borderRadius: '7px',
+                      border: '1px solid #CBD5E1',
+                      fontSize: '0.72rem',
+                      fontWeight: 700,
+                      color: '#0F172A',
+                      background: '#FFFFFF'
+                    }}
+                    title="Filtrar respuestas"
+                  >
+                    <option value="all">Respuesta: Todas</option>
+                    <option value="replied">Con respuestas</option>
+                    <option value="not_replied">Sin respuestas</option>
+                  </select>
+
+                  {/* 5. Toggle Aplicar al Spread */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const nextApply = !activePreviewFilter.applyToSpread;
+                      updatePreviewFilter({ applyToSpread: nextApply });
+                      showToast(
+                        nextApply
+                          ? 'Filtros de Cola aplicados al Spread (indicador CMP verde activo)'
+                          : 'Filtros de Cola desactivados en Spread'
+                      );
+                    }}
+                    style={{
+                      padding: '5px 10px',
+                      borderRadius: '7px',
+                      border: activePreviewFilter.applyToSpread ? '1px solid #059669' : '1px solid #A7F3D0',
+                      background: activePreviewFilter.applyToSpread ? '#10B981' : '#ECFDF5',
+                      color: activePreviewFilter.applyToSpread ? '#FFFFFF' : '#047857',
+                      fontSize: '0.72rem',
+                      fontWeight: 800,
+                      cursor: 'pointer',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '5px',
+                      boxShadow: activePreviewFilter.applyToSpread ? '0 2px 5px rgba(16, 185, 129, 0.3)' : 'none'
+                    }}
+                    title="Sincronizar con Spread"
+                  >
+                    <SvgIcon.Filter />
+                    <span>{activePreviewFilter.applyToSpread ? 'Aplicado en Spread (CMP)' : 'Aplicar al Spread'}</span>
+                  </button>
+
+                  {(hasActivePreviewCriteria || activePreviewFilter.applyToSpread) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        updatePreviewFilter({ ...DEFAULT_CAMPAIGN_PREVIEW_FILTER });
+                        showToast('Filtros de campañas restablecidos');
+                      }}
+                      style={{
+                        padding: '5px 8px',
+                        borderRadius: '7px',
+                        border: '1px solid #CBD5E1',
+                        background: '#FFFFFF',
+                        color: '#475569',
+                        fontSize: '0.71rem',
+                        fontWeight: 700,
+                        cursor: 'pointer'
+                      }}
+                      title="Limpiar filtros"
+                    >
+                      Limpiar
+                    </button>
+                  )}
+                </div>
+
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                  {scopedCampaigns.slice(0, 12).map((cmp) => {
-                    const isFiltered = outboxCampaignFilter === cmp.id;
+                  {(showAllCampaigns ? filteredScopedCampaigns : filteredScopedCampaigns.slice(0, 12)).map((cmp) => {
+                    const isFiltered =
+                      includedCampaignIdSet.size > 0
+                        ? includedCampaignIdSet.has(cmp.id)
+                        : outboxCampaignFilter === cmp.id;
+                    const isExcludedFromSpread = excludedCampaignIdSet.has(cmp.id);
                     const st = campaignOutboxStats.get(cmp.id);
                     const sentCount = (st?.dispatched || 0) + (st?.replied || 0);
                     const totalMsgs = st?.total || cmp.totalMessagesQueued || 0;
                     const replyRate = sentCount > 0 ? Math.round(((st?.replied || 0) / sentCount) * 100) : 0;
+                    const handleToggleFilterThisCampaign = () => {
+                      if (onToggleIncludeCampaign) {
+                        const entry = buildCampaignExclusionEntry(cmp);
+                        const willInclude = !includedCampaignIdSet.has(cmp.id);
+                        onToggleIncludeCampaign(entry);
+                        setOutboxCampaignFilter('all');
+                        showToast(
+                          willInclude
+                            ? `Filtrando "${cmp.name}" en Cola y Spread (puedes seleccionar varias)`
+                            : `Se quitó "${cmp.name}" del filtro`
+                        );
+                      } else {
+                        setOutboxCampaignFilter(isFiltered ? 'all' : cmp.id);
+                      }
+                    };
                     return (
                       <div
                         key={cmp.id}
@@ -3792,14 +4329,18 @@ export const TickToolModal: React.FC<TickToolModalProps> = ({
                           alignItems: 'center',
                           padding: '9px 12px',
                           borderRadius: '8px',
-                          background: isFiltered ? '#F5F3FF' : '#F8FAFC',
-                          border: isFiltered ? '1.5px solid #533B87' : '1px solid #E2E8F0',
+                          background: isFiltered ? '#F5F3FF' : isExcludedFromSpread ? '#ECFDF5' : '#F8FAFC',
+                          border: isFiltered
+                            ? '1.5px solid #533B87'
+                            : isExcludedFromSpread
+                            ? '1.5px solid #10B981'
+                            : '1px solid #E2E8F0',
                           flexWrap: 'wrap',
                           gap: '8px'
                         }}
                       >
                         <div
-                          onClick={() => setOutboxCampaignFilter(isFiltered ? 'all' : cmp.id)}
+                          onClick={handleToggleFilterThisCampaign}
                           style={{ cursor: 'pointer', flex: 1, minWidth: '220px' }}
                         >
                           <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
@@ -3840,7 +4381,7 @@ export const TickToolModal: React.FC<TickToolModalProps> = ({
                               fontWeight: 800,
                               cursor: 'pointer'
                             }}
-                            title="Repetir campaña con los contactos que no respondieron"
+                            title="Repetir sin respuesta"
                           >
                             ↻ Repetir (Sin resp.)
                           </button>
@@ -3857,26 +4398,67 @@ export const TickToolModal: React.FC<TickToolModalProps> = ({
                               fontWeight: 700,
                               cursor: 'pointer'
                             }}
-                            title="Repetir campaña con toda la audiencia original"
+                            title="Repetir todos"
                           >
                             Todos
                           </button>
                           <button
                             type="button"
-                            onClick={() => setOutboxCampaignFilter(isFiltered ? 'all' : cmp.id)}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleToggleFilterThisCampaign();
+                            }}
                             style={{
                               padding: '4px 8px',
                               borderRadius: '6px',
-                              border: '1px solid #DDD6FE',
+                              border: isFiltered ? '1px solid #4C1D95' : '1px solid #DDD6FE',
                               background: isFiltered ? '#533B87' : '#FFFFFF',
                               color: isFiltered ? '#FFFFFF' : '#533B87',
                               fontSize: '0.7rem',
-                              fontWeight: 700,
-                              cursor: 'pointer'
+                              fontWeight: 800,
+                              cursor: 'pointer',
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: '4px'
                             }}
+                            title="Filtrar campaña"
                           >
-                            {isFiltered ? 'Filtrando' : 'Filtrar'}
+                            <SvgIcon.Filter />
+                            <span>{isFiltered ? 'Filtrando' : 'Filtrar'}</span>
                           </button>
+                          {onToggleExcludeCampaign && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                const entry = buildCampaignExclusionEntry(cmp);
+                                const willExclude = !isExcludedFromSpread;
+                                onToggleExcludeCampaign(entry);
+                                showToast(
+                                  willExclude
+                                    ? `Filtro de exclusión activado: "${cmp.name}" oculta del Spread (${Math.max(entry.leadIds.length, entry.phones.length)} contactos)`
+                                    : `Exclusión desactivada: "${cmp.name}" visible nuevamente en Spread`
+                                );
+                              }}
+                              style={{
+                                padding: '4px 8px',
+                                borderRadius: '6px',
+                                border: isExcludedFromSpread ? '1px solid #059669' : '1px solid #A7F3D0',
+                                background: isExcludedFromSpread ? '#10B981' : '#ECFDF5',
+                                color: isExcludedFromSpread ? '#FFFFFF' : '#047857',
+                                fontSize: '0.7rem',
+                                fontWeight: 800,
+                                cursor: 'pointer',
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: '4px'
+                              }}
+                              title="Excluir del Spread"
+                            >
+                              <SvgIcon.EyeOff />
+                              <span>{isExcludedFromSpread ? 'Excluida' : 'Excluir'}</span>
+                            </button>
+                          )}
                           <span
                             style={{
                               fontSize: '0.68rem',
@@ -3921,7 +4503,31 @@ export const TickToolModal: React.FC<TickToolModalProps> = ({
                           </button>
                           <button
                             type="button"
-                            onClick={() => deleteCampaignAndOutbox(cmp.id)}
+                            onClick={async () => {
+                              if (!window.confirm(`¿Eliminar la campaña "${cmp.name}" y todos sus mensajes en cola?`)) return;
+                              try {
+                                await deleteCampaignAndOutbox(cmp.id);
+                                setOutbox((prev) => prev.filter((o) => o.campaignId !== cmp.id));
+                                if (isExcludedFromSpread && onToggleExcludeCampaign) {
+                                  onToggleExcludeCampaign(buildCampaignExclusionEntry(cmp));
+                                }
+                                if (includedCampaignIdSet.has(cmp.id) && onToggleIncludeCampaign) {
+                                  onToggleIncludeCampaign(buildCampaignExclusionEntry(cmp));
+                                }
+                                window.postMessage(
+                                  {
+                                    type: 'VITALITY_TICKTOOL_CANCEL_CAMPAIGN',
+                                    campaignId: cmp.id,
+                                    removeFromQueue: true
+                                  },
+                                  '*'
+                                );
+                                showToast('Campaña eliminada y sincronizada con la extensión');
+                              } catch (err) {
+                                console.warn('Error eliminando campaña:', err);
+                                showToast('Error eliminando la campaña');
+                              }
+                            }}
                             style={{
                               padding: '5px 8px',
                               borderRadius: '6px',
@@ -3942,6 +4548,27 @@ export const TickToolModal: React.FC<TickToolModalProps> = ({
                       </div>
                     );
                   })}
+                  {filteredScopedCampaigns.length > 12 && (
+                    <button
+                      type="button"
+                      onClick={() => setShowAllCampaigns((prev) => !prev)}
+                      style={{
+                        alignSelf: 'center',
+                        padding: '5px 12px',
+                        borderRadius: '8px',
+                        border: '1px solid #CBD5E1',
+                        background: '#F8FAFC',
+                        color: '#334155',
+                        fontSize: '0.72rem',
+                        fontWeight: 700,
+                        cursor: 'pointer'
+                      }}
+                    >
+                      {showAllCampaigns
+                        ? 'Mostrar menos'
+                        : `Ver todas (${filteredScopedCampaigns.length})`}
+                    </button>
+                  )}
                 </div>
               </div>
             )}
@@ -3998,6 +4625,49 @@ export const TickToolModal: React.FC<TickToolModalProps> = ({
                   )}
                   <button
                     type="button"
+                    disabled={selectedOutboxIds.size === 0}
+                    onClick={() => handleDeleteOutboxIds(Array.from(selectedOutboxIds))}
+                    style={{
+                      padding: '6px 12px',
+                      borderRadius: '8px',
+                      border: '1.5px solid #FECACA',
+                      background: selectedOutboxIds.size > 0 ? '#FEF2F2' : '#F8FAFC',
+                      color: selectedOutboxIds.size > 0 ? '#DC2626' : '#94A3B8',
+                      fontSize: '0.73rem',
+                      fontWeight: 800,
+                      cursor: selectedOutboxIds.size > 0 ? 'pointer' : 'not-allowed',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '5px'
+                    }}
+                    title="Eliminar seleccionados"
+                  >
+                    <SvgIcon.Trash /> Eliminar: {selectedOutboxIds.size}
+                  </button>
+                  {pendingOutboxCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={handleEmergencyHaltAll}
+                      style={{
+                        padding: '6px 10px',
+                        borderRadius: '8px',
+                        border: '1.5px solid #DC2626',
+                        background: '#DC2626',
+                        color: '#FFFFFF',
+                        fontSize: '0.72rem',
+                        fontWeight: 800,
+                        cursor: 'pointer',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '4px'
+                      }}
+                      title="Parada de emergencia"
+                    >
+                      <SvgIcon.Pause /> Parar Todo
+                    </button>
+                  )}
+                  <button
+                    type="button"
                     onClick={handleSimulateNextDispatch}
                     style={{
                       padding: '6px 12px',
@@ -4034,8 +4704,29 @@ export const TickToolModal: React.FC<TickToolModalProps> = ({
                 <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                   <span style={{ fontSize: '0.72rem', fontWeight: 800, color: '#334155' }}>Campaña:</span>
                   <select
-                    value={outboxCampaignFilter}
-                    onChange={(e) => setOutboxCampaignFilter(e.target.value)}
+                    value={
+                      includedCampaignIds.length > 1
+                        ? '__MULTI__'
+                        : includedCampaignIds.length === 1
+                        ? includedCampaignIds[0]
+                        : outboxCampaignFilter
+                    }
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      if (val === 'all') {
+                        setOutboxCampaignFilter('all');
+                        if (onClearIncludedCampaigns) onClearIncludedCampaigns();
+                      } else if (val !== '__MULTI__') {
+                        setOutboxCampaignFilter(val);
+                        if (onClearIncludedCampaigns && onToggleIncludeCampaign) {
+                          const targetCmp = campaigns.find((c) => c.id === val);
+                          onClearIncludedCampaigns();
+                          if (targetCmp) {
+                            onToggleIncludeCampaign(buildCampaignExclusionEntry(targetCmp));
+                          }
+                        }
+                      }
+                    }}
                     style={{
                       padding: '6px 10px',
                       borderRadius: '8px',
@@ -4048,6 +4739,11 @@ export const TickToolModal: React.FC<TickToolModalProps> = ({
                     }}
                   >
                     <option value="all">Todas: {Object.keys(campaignTitleMap).length}</option>
+                    {includedCampaignIds.length > 1 && (
+                      <option value="__MULTI__">
+                        ✓ Múltiples ({includedCampaignIds.length} campañas)
+                      </option>
+                    )}
                     {Object.entries(campaignTitleMap).map(([cid, cname]) => (
                       <option key={cid} value={cid}>
                         {cname}
@@ -4355,6 +5051,25 @@ export const TickToolModal: React.FC<TickToolModalProps> = ({
                                     <SvgIcon.Archive />
                                   </button>
                                 )}
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteOutboxItem(item.id)}
+                                  style={{
+                                    padding: '4px 6px',
+                                    borderRadius: '6px',
+                                    border: '1px solid #FECACA',
+                                    background: '#FEF2F2',
+                                    color: '#DC2626',
+                                    fontSize: '0.68rem',
+                                    fontWeight: 700,
+                                    cursor: 'pointer',
+                                    display: 'inline-flex',
+                                    alignItems: 'center'
+                                  }}
+                                  title="Eliminar mensaje"
+                                >
+                                  <SvgIcon.Trash />
+                                </button>
                               </div>
                             </td>
                           </tr>
