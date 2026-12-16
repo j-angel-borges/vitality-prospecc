@@ -14,6 +14,7 @@ import {
   Send,
   LayoutGrid,
   Home,
+  QrCode,
 } from 'lucide-react';
 import { collection, addDoc, serverTimestamp } from 'firebase/firestore';
 import {
@@ -130,6 +131,10 @@ export function MobiProspeccOverlay() {
 
   const activeRepObj = resolveVitalityRep(selectedRep);
   const fullName = [firstName.trim(), lastName.trim()].filter(Boolean).join(' ');
+  const hasCompleteLeadData =
+    firstName.trim().length >= 2 &&
+    lastName.trim().length >= 2 &&
+    phoneNumber.replace(/\D/g, '').length >= 8;
 
   const handleContinueToQr = (e: React.FormEvent) => {
     e.preventDefault();
@@ -383,30 +388,58 @@ export function MobiProspeccOverlay() {
             onClick={(e) => e.stopPropagation()}
           >
             {/* Header */}
-            <div className="bg-slate-900 text-white px-5 py-4 flex items-center justify-between shrink-0">
-              <div className="flex items-center gap-2.5">
-                <div className="w-9 h-9 rounded-xl bg-orange-500/20 border border-orange-400/30 flex items-center justify-center">
-                  <Building2 className="w-5 h-5 text-orange-400" />
-                </div>
-                <div>
-                  <h2 className="text-sm sm:text-base font-extrabold leading-tight">
+            <div className="bg-slate-900 text-white px-5 py-4 flex items-center justify-between gap-2 shrink-0">
+              <div className="flex items-center gap-2.5 min-w-0">
+                {modalStep === 'qr' ? (
+                  <button
+                    type="button"
+                    onClick={() => setModalStep('form')}
+                    className="w-9 h-9 rounded-xl bg-white/10 hover:bg-white/20 border border-white/15 flex items-center justify-center text-white transition-colors shrink-0"
+                    title="Volver para llenar el lead"
+                    aria-label="Volver para llenar el lead"
+                  >
+                    <ArrowLeft className="w-4 h-4" />
+                  </button>
+                ) : (
+                  <div className="w-9 h-9 rounded-xl bg-orange-500/20 border border-orange-400/30 flex items-center justify-center shrink-0">
+                    <Building2 className="w-5 h-5 text-orange-400" />
+                  </div>
+                )}
+                <div className="min-w-0">
+                  <h2 className="text-sm sm:text-base font-extrabold leading-tight truncate">
                     {modalStep === 'form' && 'Nuevo Prospecto Inmobiliario'}
                     {modalStep === 'qr' && 'Conectar por WhatsApp / Contacto'}
                     {modalStep === 'success' && '¡Prospecto Registrado en Mobi!'}
                   </h2>
-                  <p className="text-[11px] text-slate-300">
+                  <p className="text-[11px] text-slate-300 truncate">
                     Asignado activo: <strong className="text-orange-300">{activeRepObj.label}</strong>
                   </p>
                 </div>
               </div>
-              <button
-                type="button"
-                onClick={closeProspectModal}
-                className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center text-slate-200 transition-colors"
-                aria-label="Cerrar modal"
-              >
-                <X className="w-4 h-4" />
-              </button>
+              <div className="flex items-center gap-1.5 shrink-0">
+                {modalStep === 'form' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFormError(null);
+                      setModalStep('qr');
+                    }}
+                    title="Pasar directo al QR sin llenar el formulario"
+                    className="h-8 px-2.5 rounded-full bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/40 text-emerald-300 text-xs font-bold inline-flex items-center gap-1 transition-colors"
+                  >
+                    <QrCode className="w-3.5 h-3.5" />
+                    <span>QR</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={closeProspectModal}
+                  className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center text-slate-200 transition-colors"
+                  aria-label="Cerrar modal"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
             </div>
 
             {/* Body */}
@@ -538,38 +571,88 @@ export function MobiProspeccOverlay() {
                     </div>
                   )}
 
-                  <button
-                    type="submit"
-                    className="w-full h-12 rounded-2xl bg-orange-500 hover:bg-orange-600 text-white font-bold text-sm sm:text-base shadow-lg shadow-orange-500/25 flex items-center justify-center gap-2 transition-all active:scale-[0.99]"
-                  >
-                    <span>Continuar al QR de Mobi</span>
-                    <ArrowRight className="w-4 h-4" />
-                  </button>
+                  <div className="flex items-center gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFormError(null);
+                        setModalStep('qr');
+                      }}
+                      title="Ir directo al QR sin registrar lead"
+                      className="h-12 px-4 rounded-2xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-sm shadow-md flex items-center justify-center gap-1.5 shrink-0 transition-all active:scale-[0.98]"
+                    >
+                      <QrCode className="w-4 h-4 text-emerald-400" />
+                      <span>QR</span>
+                    </button>
+                    <button
+                      type="submit"
+                      className="flex-1 h-12 rounded-2xl bg-orange-500 hover:bg-orange-600 text-white font-bold text-sm sm:text-base shadow-lg shadow-orange-500/25 flex items-center justify-center gap-2 transition-all active:scale-[0.99]"
+                    >
+                      <span>Continuar al QR de Mobi</span>
+                      <ArrowRight className="w-4 h-4" />
+                    </button>
+                  </div>
                 </form>
               )}
 
               {modalStep === 'qr' && (
                 <div className="space-y-4">
-                  {/* Resumen del prospecto */}
-                  <div className="flex items-center justify-between gap-2 rounded-2xl bg-slate-50 border border-slate-200 px-3.5 py-2.5">
-                    <div className="min-w-0">
-                      <p className="text-sm font-extrabold text-slate-900 truncate">
-                        {fullName}
-                      </p>
-                      <p className="text-xs text-slate-500 truncate">
-                        {phoneNumber.trim()}
-                        {district.trim() ? ` · ${district.trim()}` : ''}
-                      </p>
+                  {hasCompleteLeadData ? (
+                    <div className="flex items-center justify-between gap-2 rounded-2xl bg-slate-50 border border-slate-200 px-3.5 py-2.5">
+                      <div className="min-w-0">
+                        <p className="text-sm font-extrabold text-slate-900 truncate">
+                          {fullName}
+                        </p>
+                        <p className="text-xs text-slate-500 truncate">
+                          {phoneNumber.trim()}
+                          {district.trim() ? ` · ${district.trim()}` : ''}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setModalStep('form')}
+                        className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-bold text-slate-600 hover:text-slate-900 hover:bg-slate-200/70 transition-colors"
+                      >
+                        <ArrowLeft className="w-3.5 h-3.5" />
+                        Editar
+                      </button>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => setModalStep('form')}
-                      className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-bold text-slate-600 hover:text-slate-900 hover:bg-slate-200/70 transition-colors"
-                    >
-                      <ArrowLeft className="w-3.5 h-3.5" />
-                      Editar
-                    </button>
-                  </div>
+                  ) : (
+                    <div className="space-y-2.5">
+                      <div className="flex items-center justify-between gap-2 rounded-2xl bg-slate-50 border border-slate-200 px-3.5 py-2">
+                        <span className="text-xs font-semibold text-slate-600">
+                          QR directo (sin guardar lead)
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setModalStep('form')}
+                          className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold bg-orange-50 hover:bg-orange-100 text-orange-700 transition-colors"
+                        >
+                          <ArrowLeft className="w-3.5 h-3.5" />
+                          Llenar lead
+                        </button>
+                      </div>
+                      <div className="flex flex-wrap justify-center gap-1.5">
+                        {VITALITY_SALES_REPS.map((rep) => {
+                          const active = rep.id === activeRepObj.id;
+                          return (
+                            <button
+                              key={rep.id}
+                              type="button"
+                              onClick={() => handleSelectRep(rep.label)}
+                              className={`px-2.5 py-1 rounded-full text-[11px] font-bold border transition-all ${
+                                active
+                                  ? 'bg-orange-500 border-orange-500 text-white shadow-sm'
+                                  : 'bg-white border-slate-200 text-slate-600 hover:border-orange-300 hover:text-orange-600'
+                              }`}
+                            >
+                              {rep.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
 
                   {/* Dual QR Mobi */}
                   <DualQrPanel
@@ -581,21 +664,32 @@ export function MobiProspeccOverlay() {
                     onModeChange={setQrModeSelected}
                   />
 
-                  <button
-                    type="button"
-                    onClick={handleSaveProspect}
-                    disabled={isSubmitting}
-                    className="w-full h-12 rounded-2xl bg-orange-500 hover:bg-orange-600 disabled:opacity-60 text-white font-bold text-sm sm:text-base shadow-lg shadow-orange-500/25 flex items-center justify-center gap-2 transition-all active:scale-[0.99]"
-                  >
-                    {isSubmitting ? (
-                      <Loader2 className="w-5 h-5 animate-spin" />
-                    ) : (
-                      <>
-                        <Send className="w-4 h-4" />
-                        <span>GUARDAR EN MOBI</span>
-                      </>
-                    )}
-                  </button>
+                  {hasCompleteLeadData ? (
+                    <button
+                      type="button"
+                      onClick={handleSaveProspect}
+                      disabled={isSubmitting}
+                      className="w-full h-12 rounded-2xl bg-orange-500 hover:bg-orange-600 disabled:opacity-60 text-white font-bold text-sm sm:text-base shadow-lg shadow-orange-500/25 flex items-center justify-center gap-2 transition-all active:scale-[0.99]"
+                    >
+                      {isSubmitting ? (
+                        <Loader2 className="w-5 h-5 animate-spin" />
+                      ) : (
+                        <>
+                          <Send className="w-4 h-4" />
+                          <span>GUARDAR EN MOBI</span>
+                        </>
+                      )}
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setModalStep('form')}
+                      className="w-full h-11 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs sm:text-sm flex items-center justify-center gap-1.5 transition-colors"
+                    >
+                      <ArrowLeft className="w-4 h-4" />
+                      <span>Volver para llenar y guardar el lead</span>
+                    </button>
+                  )}
                 </div>
               )}
 
