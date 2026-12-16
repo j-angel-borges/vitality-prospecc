@@ -34,6 +34,8 @@ export function ActionSlide({ data, onUpdate, onSuccess }: ActionSlideProps) {
       case "Ricfel": return "qr-ricfel";
       case "Faviana": return "qr-faviana";
       case "Matías": return "qr-matias";
+      case "Marce": return "qr-marce";
+      case "Sami": return "qr-sami";
       default: return "qr-jose-angel";
     }
   }
@@ -45,7 +47,7 @@ export function ActionSlide({ data, onUpdate, onSuccess }: ActionSlideProps) {
       toast({
         variant: "destructive",
         title: "Error de sesión",
-        description: "No se pudo identificar al encargado. Por favor, reintente.",
+        description: "No se pudo identificar al asignado. Por favor, reintente.",
       })
       return
     }
@@ -101,7 +103,7 @@ export function ActionSlide({ data, onUpdate, onSuccess }: ActionSlideProps) {
       <div className="relative z-10 flex flex-col h-full">
         <div className="p-3 sm:p-6 text-white text-center shrink-0">
           <h2 className="text-xl sm:text-3xl md:text-4xl font-bold drop-shadow-2xl">Acción Final</h2>
-          <p className="text-white/90 text-xs sm:text-base drop-shadow-lg">Encargado: {data.salesRep}</p>
+          <p className="text-white/90 text-xs sm:text-base drop-shadow-lg">Asignado: {data.salesRep}</p>
         </div>
 
         <div className="flex-1 overflow-y-auto px-4 pb-4 flex flex-col items-center justify-center">

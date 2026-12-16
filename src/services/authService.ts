@@ -25,7 +25,7 @@ export interface CrmUserProfile {
 // Lista de correos con permisos SuperAdmin directos (Dueño / Cuenta Proyecto)
 const SUPERADMIN_EMAILS = [
   'mipropiadinastia@gmail.com',
-  'jangelborges@quarz.online'
+  'r.olaizola@gmail.com'
 ];
 
 const LS_GOOGLE_ACCESS_TOKEN = 'vitality_google_access_token_v2';
@@ -116,6 +116,8 @@ export async function loginWithGoogle(customAdvisorName?: string): Promise<{ use
   const isUltraAdmin = emailLower === 'mipropiadinastia@gmail.com';
   const isJoseAngel = emailLower.includes('jangelborges') || (customAdvisorName ? /jangel|jose|angel/i.test(customAdvisorName) : false);
   const isRicfel = emailLower.includes('r.olaizola') || emailLower.includes('ricfel') || (customAdvisorName ? /ricfel|ric\b/i.test(customAdvisorName) : false);
+  const isSami = emailLower.includes('samiborgess') || (customAdvisorName ? /\bsami\b/i.test(customAdvisorName) : false);
+  const isMarce = emailLower.includes('marcelapariacano') || (customAdvisorName ? /\bmarce\b/i.test(customAdvisorName) : false);
 
   const cleanCustom = (customAdvisorName || '').trim();
   let assignedRole: UserRole = 'sales_rep';
@@ -128,8 +130,14 @@ export async function loginWithGoogle(customAdvisorName?: string): Promise<{ use
     assignedRole = 'superadmin';
     assignedRep = 'Ric';
   } else if (isJoseAngel) {
-    assignedRole = 'superadmin';
+    assignedRole = 'sales_rep';
     assignedRep = 'Jangel';
+  } else if (isSami) {
+    assignedRole = 'sales_rep';
+    assignedRep = 'Sami';
+  } else if (isMarce) {
+    assignedRole = 'sales_rep';
+    assignedRep = 'Marce';
   } else {
     assignedRole = 'sales_rep';
     assignedRep = cleanCustom || user.displayName || 'Asesor Comercial';
@@ -254,12 +262,18 @@ export async function getUserProfile(uid: string, email?: string | null): Promis
       if (emailLower === 'mipropiadinastia@gmail.com') {
         profile.role = 'ultra_admin';
         profile.assignedRepName = 'ALL';
-      } else if (emailLower.includes('jangelborges')) {
-        profile.role = 'superadmin';
-        profile.assignedRepName = 'Jangel';
       } else if (emailLower.includes('r.olaizola') || emailLower.includes('ricfel')) {
         profile.role = 'superadmin';
         profile.assignedRepName = 'Ric';
+      } else if (emailLower.includes('jangelborges')) {
+        profile.role = 'sales_rep';
+        profile.assignedRepName = 'Jangel';
+      } else if (emailLower.includes('samiborgess')) {
+        profile.role = 'sales_rep';
+        profile.assignedRepName = 'Sami';
+      } else if (emailLower.includes('marcelapariacano')) {
+        profile.role = 'sales_rep';
+        profile.assignedRepName = 'Marce';
       }
       return profile;
     }
@@ -273,10 +287,12 @@ export async function getUserProfile(uid: string, email?: string | null): Promis
     const isUltraAdmin = emailLower === 'mipropiadinastia@gmail.com';
     const isJoseAngel = emailLower.includes('jangelborges');
     const isRicfel = emailLower.includes('r.olaizola') || emailLower.includes('ricfel');
+    const isSami = emailLower.includes('samiborgess');
+    const isMarce = emailLower.includes('marcelapariacano');
 
-    // Si es un correo nuevo no registrado en crm_users y no es admin predefinido,
+    // Si es un correo nuevo no registrado en crm_users y no es admin/asesor predefinido,
     // devolver estado pendiente para que elija su nombre de usuario antes de registrarlo
-    if (!isUltraAdmin && !isJoseAngel && !isRicfel) {
+    if (!isUltraAdmin && !isJoseAngel && !isRicfel && !isSami && !isMarce) {
       return {
         uid,
         email: email || '',
@@ -287,15 +303,15 @@ export async function getUserProfile(uid: string, email?: string | null): Promis
       };
     }
 
-    const assignedRole: UserRole = isUltraAdmin ? 'ultra_admin' : 'superadmin';
-    const assignedRep = isUltraAdmin ? 'ALL' : (isRicfel ? 'Ric' : 'Jangel');
+    const assignedRole: UserRole = isUltraAdmin ? 'ultra_admin' : (isRicfel ? 'superadmin' : 'sales_rep');
+    const assignedRep = isUltraAdmin ? 'ALL' : (isRicfel ? 'Ric' : (isJoseAngel ? 'Jangel' : (isSami ? 'Sami' : 'Marce')));
 
     const defaultProfile: CrmUserProfile = {
       uid,
       email: email || '',
       displayName: isUltraAdmin
         ? 'Ultra Admin (Dinastía)'
-        : (isJoseAngel ? 'Jangel' : 'Ric'),
+        : (isRicfel ? 'Ric' : (isJoseAngel ? 'Jangel' : (isSami ? 'Sami' : 'Marce'))),
       role: assignedRole,
       assignedRepName: assignedRep,
       lastLogin: serverTimestamp()

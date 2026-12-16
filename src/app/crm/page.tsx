@@ -40,7 +40,13 @@ export default function CrmPage() {
   }, [currentUser, isAuthLoading]);
 
   const handleUpdateLead = async (updated: LeadData) => {
-    setLeads((prev) => prev.map((l) => (l.id === updated.id ? { ...l, ...updated } : l)));
+    setLeads((prev) => {
+      const exists = prev.some((l) => l.id === updated.id);
+      if (exists) {
+        return prev.map((l) => (l.id === updated.id ? { ...l, ...updated } : l));
+      }
+      return [updated, ...prev];
+    });
     try {
       await saveCloudLead(updated);
     } catch (e) {
@@ -49,6 +55,7 @@ export default function CrmPage() {
   };
 
   const handleDeleteLead = async (leadId: string) => {
+    setLeads((prev) => prev.filter((l) => l.id !== leadId));
     try {
       await deleteCloudLead(leadId);
     } catch (e) {

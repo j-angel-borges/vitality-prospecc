@@ -85,8 +85,8 @@ export interface WhatsAppOutboxItem {
   updatedAt: number;
 }
 
-const LS_CAMPAIGNS_BACKUP = 'zentry_ws_campaigns_v1';
-const LS_OUTBOX_BACKUP = 'zentry_ws_outbox_v1';
+const LS_CAMPAIGNS_BACKUP = 'vitality_ws_campaigns_v1';
+const LS_OUTBOX_BACKUP = 'vitality_ws_outbox_v1';
 
 /**
  * Valida y normaliza un número móvil peruano (+51 9XX XXX XXX o 9 dígitos)

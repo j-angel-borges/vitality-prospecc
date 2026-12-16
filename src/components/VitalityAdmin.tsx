@@ -58,6 +58,7 @@ interface Props {
 // ─── LocalStorage Keys ────────────────────────────────────────────────────────
 const LS_COLUMNS_CONFIG = 'vitality_table_columns_config_v3';
 const LS_COLLAPSED_COLS = 'vitality_admin_collapsed_cols_v2';
+const LS_REC_CUSTOM_TABS = 'vitality_rec_custom_tabs_v1';
 const LS_LOCAL_EDITS = 'vitality_admin_local_edits_v2';
 
 export const DEFAULT_COLUMN_KEYS: ColumnKey[] = [
@@ -68,13 +69,8 @@ export const DEFAULT_COLUMN_KEYS: ColumnKey[] = [
   'distrito',
   'observaciones',
   'estadoCrm',
+  'assignedRep',
   'timestamp',
-  'edadHijos',
-  'nivelPreocupacion',
-  'conocimientoDano',
-  'preguntaCondicional',
-  'respuestaCondicional',
-  'interesSolucion',
   'acciones'
 ];
 
@@ -140,13 +136,8 @@ export const COLUMNS: ColumnMeta[] = [
   { key: 'distrito', label: 'Distrito', shortLabel: 'Distrito', minWidth: '120px' },
   { key: 'observaciones', label: 'Observaciones del Lead', shortLabel: 'Obs Lead', minWidth: '220px' },
   { key: 'estadoCrm', label: 'Estado CRM', shortLabel: 'Estado', minWidth: '135px', headerBg: '#FDF4FF' },
+  { key: 'assignedRep', label: 'Asignado', shortLabel: 'Asignado', minWidth: '120px' },
   { key: 'timestamp', label: 'Fecha', shortLabel: 'Fecha', minWidth: '110px' },
-  { key: 'edadHijos', label: 'Edad Hijos', shortLabel: 'Edad Hijos', minWidth: '105px', headerBg: '#FFF7ED' },
-  { key: 'nivelPreocupacion', label: 'Nivel', shortLabel: 'Nivel', minWidth: '65px', headerBg: '#FFF7ED' },
-  { key: 'conocimientoDano', label: 'Conocimiento Daño', shortLabel: 'Daño', minWidth: '180px', headerBg: '#FFF7ED' },
-  { key: 'preguntaCondicional', label: 'Pregunta Condicional', shortLabel: 'Pregunta', minWidth: '180px', headerBg: '#FFF7ED' },
-  { key: 'respuestaCondicional', label: 'Respuesta', shortLabel: 'Respuesta', minWidth: '85px', headerBg: '#FFF7ED' },
-  { key: 'interesSolucion', label: 'Interés', shortLabel: 'Interés', minWidth: '75px', headerBg: '#FFF7ED' },
   { key: 'acciones', label: 'Acciones', shortLabel: 'Acción', minWidth: '60px' }
 ];
 
@@ -285,7 +276,7 @@ const Icons = {
     </svg>
   ),
   ContactUnsaved: () => (
-    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#F59E0B" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}>
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}>
       <path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/>
       <circle cx="12" cy="7" r="4"/>
       <line x1="19" y1="8" x2="19" y2="12"/>
@@ -1682,6 +1673,24 @@ export const VitalityAdmin: React.FC<Props> = ({ leads, onClose, onUpdateLead, o
 
   // Modales de Acciones Masivas y Contactos
   const [isBatchModalOpen, setIsBatchModalOpen] = useState(false);
+  const [isAddLeadModalOpen, setIsAddLeadModalOpen] = useState(false);
+  const [newLeadNombre, setNewLeadNombre] = useState('');
+  const [newLeadCelular, setNewLeadCelular] = useState('');
+  const [newLeadDistrito, setNewLeadDistrito] = useState('');
+  const [newLeadObs, setNewLeadObs] = useState('');
+  const [newLeadTabMode, setNewLeadTabMode] = useState<'existing' | 'new'>('existing');
+  const [newLeadTargetTab, setNewLeadTargetTab] = useState('Prospecc');
+  const [newLeadCustomTab, setNewLeadCustomTab] = useState('');
+  const [newLeadTipo, setNewLeadTipo] = useState<'cliente' | 'rec'>('cliente');
+  const [recCustomTabs, setRecCustomTabs] = useState<string[]>(() => {
+    try {
+      const saved = localStorage.getItem(LS_REC_CUSTOM_TABS);
+      return saved ? JSON.parse(saved) : [];
+    } catch {
+      return [];
+    }
+  });
+  const [isSavingNewLead, setIsSavingNewLead] = useState(false);
   const [isImportModalOpen, setIsImportModalOpen] = useState(false);
 
   // Kanban Drag & Drop State
@@ -1850,11 +1859,12 @@ export const VitalityAdmin: React.FC<Props> = ({ leads, onClose, onUpdateLead, o
   const getLeadSheetTab = (lead: LeadData): string => {
     const tab = getLeadField(lead, 'sheetTab');
     if (tab && tab.trim() !== '') {
-      // En modo Reclutas: normalizar estrictamente a una de las 3 pestañas de reclutamiento
+      // En modo Reclutas: normalizar las 3 pestañas base y preservar solo pestañas personalizadas creadas para Reclutas
       if (leadCategoryView === 'reclutas') {
         if (tab.includes('Esan')) return 'Esan';
         if (tab === 'Mod Aviacion' || tab === 'Mod Aviacion (JA)' || tab.includes('Aviacion')) return 'Mod Aviacion';
         if (tab === 'RP' || tab.includes('/ RP') || tab.startsWith('RP') || tab.includes('Royal')) return 'RP';
+        if (recCustomTabs.includes(tab)) return tab;
         return 'RP';
       }
       // En modo Clientes: preservar el nombre exacto de la pestaña (ej: 'Mod Aviacion (JA)')
@@ -2062,20 +2072,37 @@ export const VitalityAdmin: React.FC<Props> = ({ leads, onClose, onUpdateLead, o
   // Leads filtrados por Categoría (Clientes vs Reclutas) y Encargado
   const categoryLeads = React.useMemo(() => {
     return leads.filter(lead => {
-      const isRec = lead.tipoLead === 'rec' || (lead.sheetTab && lead.sheetTab.startsWith('Rec')) || (lead.nombreMadre && lead.nombreMadre.includes('/ Rec /'));
+      const effectiveTipo = (localEdits[lead.id]?.tipoLead ?? lead.tipoLead) as string | undefined;
+      const effectiveTab = (localEdits[lead.id]?.sheetTab ?? lead.sheetTab) || '';
+      const isRec =
+        effectiveTipo === 'rec' ||
+        (effectiveTipo !== 'cliente' &&
+          effectiveTipo !== 'cli' &&
+          ((effectiveTab && effectiveTab.startsWith('Rec')) || (lead.nombreMadre && lead.nombreMadre.includes('/ Rec /'))));
       if (leadCategoryView === 'reclutas') return isRec;
       return !isRec;
     });
-  }, [leads, leadCategoryView]);
+  }, [leads, localEdits, leadCategoryView]);
 
-  // Pestañas visibles según categoría y encargado activo:
-  // En Reclutas: estrictamente las 3 pestañas solicitadas ['Esan', 'Mod Aviacion', 'RP']
+  // Pestañas disponibles de Reclutas: estrictamente las 3 base + pestañas personalizadas creadas explícitamente para Reclutas
+  const allRecTabs = React.useMemo(() => {
+    return Array.from(new Set([...DEFAULT_REC_TABS, ...recCustomTabs]));
+  }, [recCustomTabs]);
+
+  const isJangelIdentity = (name: string) => {
+    const n = name.trim().toLowerCase();
+    return n === 'jangel' || n === 'jose angel';
+  };
+  const isRicIdentity = (name: string) => {
+    const n = name.trim().toLowerCase();
+    return n === 'ric' || n === 'ricfel';
+  };
+
+  // Pestañas visibles según categoría y asignado activo:
+  // En vista de vendedores (Sami, Marce y cualquier otro vendedor): solo las pestañas que tienen leads asignados a ellos
   const visibleTabs = React.useMemo(() => {
     if (!currentUser || !userProfile) {
       return [];
-    }
-    if (leadCategoryView === 'reclutas') {
-      return DEFAULT_REC_TABS;
     }
 
     const isUltraAdmin = Boolean(
@@ -2084,11 +2111,79 @@ export const VitalityAdmin: React.FC<Props> = ({ leads, onClose, onUpdateLead, o
     );
     const isPrivileged = userProfile.role === 'superadmin' || isUltraAdmin;
 
+    const getSellerAssignedTabs = (sellerTarget: string, altDisplay?: string, ownerUid?: string) => {
+      const target = sellerTarget.trim().toLowerCase();
+      const alt = (altDisplay || '').trim().toLowerCase();
+      const assignedTabSet = new Set(
+        categoryLeads
+          .filter((l) => {
+            const t = getLeadSheetTab(l);
+            if (!t || t === 'simul') return false;
+            const rep = ((l as any).assignedRep || (l as any).salesRep || '').trim().toLowerCase();
+            const createdByMatch = Boolean(ownerUid && (l as any).createdByUid === ownerUid && (rep === '' || rep === target || rep === alt));
+            return (
+              createdByMatch ||
+              (target !== '' && (rep === target || t.toLowerCase().includes(target))) ||
+              (alt !== '' && rep === alt)
+            );
+          })
+          .map((l) => getLeadSheetTab(l))
+      );
+      const baseTabOrder = leadCategoryView === 'reclutas'
+        ? allRecTabs
+        : sheetTabs;
+      const ordered = baseTabOrder.filter((tab) => tab !== 'simul' && assignedTabSet.has(tab));
+      const extras = Array.from(assignedTabSet).filter((t) => !ordered.includes(t));
+      return [...ordered, ...extras];
+    };
+
     if (!isPrivileged) {
+      const disp = (userProfile.displayName || '').trim().toLowerCase();
+      const repName = (userProfile.assignedRepName || '').trim().toLowerCase();
+      const isJangelAccount = isJangelIdentity(repName) || isJangelIdentity(disp);
+
+      // Cualquier cuenta de vendedor (Sami, Marce, u otro asesor comercial): solo ve sus pestañas con leads asignados
+      if (!isJangelAccount) {
+        return getSellerAssignedTabs(repName || disp, disp, currentUser.uid);
+      }
+
+      if (leadCategoryView === 'reclutas') {
+        const recLeadTabs = Array.from(
+          new Set(
+            categoryLeads
+              .filter((l) => {
+                const rep = ((l as any).assignedRep || (l as any).salesRep || '').trim().toLowerCase();
+                return rep === '' || isJangelIdentity(rep) || rep === 'all';
+              })
+              .map(l => getLeadSheetTab(l))
+              .filter(t => t && t !== 'simul')
+          )
+        );
+        return Array.from(new Set([...DEFAULT_REC_TABS, ...recCustomTabs, ...recLeadTabs]));
+      }
+      const myLeadTabs = Array.from(
+        new Set(
+          categoryLeads
+            .filter((l) => {
+              const rep = ((l as any).assignedRep || (l as any).salesRep || '').trim().toLowerCase();
+              return rep !== '' && (rep === disp || rep === repName);
+            })
+            .map((l) => getLeadSheetTab(l))
+            .filter((t) => t && t !== 'simul')
+        )
+      );
       const myTabs = userProfile.assignedTabs && userProfile.assignedTabs.length > 0
         ? userProfile.assignedTabs
-        : sheetTabs.filter(tab => tab.toLowerCase().includes(userProfile.displayName?.toLowerCase() || '___'));
-      return myTabs.filter(tab => tab !== 'simul');
+        : sheetTabs.filter(tab => tab.toLowerCase().includes(disp || '___'));
+      return Array.from(new Set([...myTabs, ...myLeadTabs])).filter(tab => tab !== 'simul');
+    }
+
+    if (selectedRep === 'Sami' || selectedRep === 'Marce') {
+      return getSellerAssignedTabs(selectedRep);
+    }
+
+    if (leadCategoryView === 'reclutas') {
+      return allRecTabs;
     }
 
     return sheetTabs.filter(tab => {
@@ -2104,9 +2199,29 @@ export const VitalityAdmin: React.FC<Props> = ({ leads, onClose, onUpdateLead, o
       }
       return true; // 'ALL' (UltraAdmin y vista Consolidada)
     });
-  }, [sheetTabs, selectedRep, leadCategoryView, currentUser, userProfile]);
+  }, [sheetTabs, recCustomTabs, allRecTabs, selectedRep, leadCategoryView, currentUser, userProfile, categoryLeads]);
 
-  // Leads filtrados por Encargado seleccionado (estricto por pestañas visibles asignadas)
+  // Si en vista de vendedor (Sami/Marce u otro vendedor) la pestaña activa no tiene leads asignados, mover a la primera disponible o a '__ALL__'
+  useEffect(() => {
+    if (!currentUser || !userProfile) return;
+    const isUltraAdmin = Boolean(
+      userProfile.role === 'ultra_admin' ||
+      currentUser.email === 'mipropiadinastia@gmail.com'
+    );
+    const isPrivileged = userProfile.role === 'superadmin' || isUltraAdmin;
+    const repName = (userProfile.assignedRepName || '').trim().toLowerCase();
+    const disp = (userProfile.displayName || '').trim().toLowerCase();
+    const isJangelAccount = isJangelIdentity(repName) || isJangelIdentity(disp);
+    const isSellerView = isPrivileged
+      ? (selectedRep === 'Sami' || selectedRep === 'Marce')
+      : !isJangelAccount;
+
+    if (isSellerView && activeTab !== '__ALL__' && !visibleTabs.includes(activeTab)) {
+      setActiveTab(visibleTabs.length > 0 ? visibleTabs[0] : '__ALL__');
+    }
+  }, [visibleTabs, activeTab, selectedRep, currentUser, userProfile]);
+
+  // Leads filtrados por Asignado seleccionado (aislamiento estricto por vendedor; superadmin/ultraadmin ven todo en ALL)
   const repLeads = React.useMemo(() => {
     if (!currentUser || !userProfile) {
       return [];
@@ -2119,11 +2234,27 @@ export const VitalityAdmin: React.FC<Props> = ({ leads, onClose, onUpdateLead, o
 
     let baseList: LeadData[] = [];
     if (!isPrivileged) {
+      const disp = (userProfile.displayName || '').trim().toLowerCase();
+      const repName = (userProfile.assignedRepName || '').trim().toLowerCase();
+      const isJangelAccount = isJangelIdentity(repName) || isJangelIdentity(disp);
+      const sellerTarget = repName || disp;
       baseList = categoryLeads.filter(lead => {
         const tab = getLeadSheetTab(lead);
         if (tab === 'simul') return false; // Bloqueado fuera de UltraAdmin
-        const rep = (lead as any).assignedRep || '';
-        return visibleTabs.includes(tab) || rep === userProfile.displayName || rep === userProfile.assignedRepName;
+        const rep = ((lead as any).assignedRep || (lead as any).salesRep || '').trim().toLowerCase();
+        if (!isJangelAccount) {
+          const createdByMatch = Boolean((lead as any).createdByUid === currentUser.uid && (rep === '' || rep === sellerTarget || rep === disp));
+          return (
+            createdByMatch ||
+            (sellerTarget !== '' && (rep === sellerTarget || tab.toLowerCase().includes(sellerTarget))) ||
+            (disp !== '' && rep === disp)
+          );
+        }
+        // Para Jangel: excluir leads asignados explícitamente a otro vendedor
+        if (rep !== '' && !isJangelIdentity(rep) && rep !== 'all') {
+          return false;
+        }
+        return visibleTabs.includes(tab) || (rep !== '' && isJangelIdentity(rep));
       });
     } else {
       baseList = categoryLeads.filter(lead => {
@@ -2131,13 +2262,20 @@ export const VitalityAdmin: React.FC<Props> = ({ leads, onClose, onUpdateLead, o
         if (tab === 'simul') {
           return isUltraAdmin; // Solo visible para UltraAdmin mipropiadinastia@gmail.com
         }
+        const rep = ((lead as any).assignedRep || (lead as any).salesRep || '').trim().toLowerCase();
         if (selectedRep === 'Ric' || selectedRep === 'Ricfel') {
-          return visibleTabs.includes(tab);
+          if (rep !== '' && !isRicIdentity(rep) && rep !== 'all') return false;
+          return visibleTabs.includes(tab) || isRicIdentity(rep);
         }
         if (selectedRep === 'Jose Angel' || selectedRep === 'Jangel') {
-          return visibleTabs.includes(tab);
+          if (rep !== '' && !isJangelIdentity(rep) && rep !== 'all') return false;
+          return visibleTabs.includes(tab) || isJangelIdentity(rep);
         }
-        return true;
+        if (selectedRep && selectedRep !== 'ALL') {
+          const target = selectedRep.toLowerCase();
+          return rep === target || tab.toLowerCase().includes(target);
+        }
+        return true; // 'ALL': Super Admin y Ultra Admin ven todos los leads de todos los vendedores
       });
     }
 
@@ -2148,6 +2286,43 @@ export const VitalityAdmin: React.FC<Props> = ({ leads, onClose, onUpdateLead, o
       return idxA - idxB;
     });
   }, [categoryLeads, selectedRep, visibleTabs, currentUser, userProfile]);
+
+  const getLeadDateKey = (lead: Lead): string => {
+    const ts = lead.timestamp;
+    if (!ts) return '';
+    let dateObj: Date | null = null;
+    if (typeof (ts as any).toDate === 'function') {
+      dateObj = (ts as any).toDate();
+    } else if (ts instanceof Date) {
+      dateObj = ts;
+    } else if (typeof ts === 'string' || typeof ts === 'number') {
+      const parsed = new Date(ts);
+      if (!isNaN(parsed.getTime())) dateObj = parsed;
+    }
+    if (!dateObj || isNaN(dateObj.getTime())) return '';
+    const d = String(dateObj.getDate()).padStart(2, '0');
+    const m = String(dateObj.getMonth() + 1).padStart(2, '0');
+    const y = dateObj.getFullYear();
+    return `${d}/${m}/${y}`;
+  };
+
+  const uniqueFechas = React.useMemo(() => {
+    const vals = new Set<string>();
+    let hasBlank = false;
+    const baseLeads = activeTab === '__ALL__' ? repLeads : repLeads.filter(l => getLeadSheetTab(l) === activeTab);
+    baseLeads.forEach(l => {
+      const key = getLeadDateKey(l);
+      if (key) vals.add(key);
+      else hasBlank = true;
+    });
+    // Ordenar más reciente primero (DD/MM/YYYY)
+    const sorted = Array.from(vals).sort((a, b) => {
+      const [da, ma, ya] = a.split('/').map(Number);
+      const [db, mb, yb] = b.split('/').map(Number);
+      return new Date(yb, mb - 1, db).getTime() - new Date(ya, ma - 1, da).getTime();
+    });
+    return hasBlank ? [...sorted, '__BLANK__'] : sorted;
+  }, [repLeads, activeTab]);
 
   // Valores únicos para filtros de columna (calculados sobre los leads de la pestaña activa o todos)
   const uniqueDistritos = React.useMemo(() => {
@@ -2246,6 +2421,14 @@ export const VitalityAdmin: React.FC<Props> = ({ leads, onClose, onUpdateLead, o
     if (columnFilters['estadoCrm']) {
       const estVal = (getLeadField(lead, 'estadoCrm') || 'nuevo').trim();
       if (!columnFilters['estadoCrm'].includes(estVal)) {
+        return false;
+      }
+    }
+
+    if (columnFilters['timestamp']) {
+      const dateKey = getLeadDateKey(lead);
+      const matchKey = dateKey === '' ? '__BLANK__' : dateKey;
+      if (!columnFilters['timestamp'].includes(matchKey)) {
         return false;
       }
     }
@@ -2359,781 +2542,758 @@ export const VitalityAdmin: React.FC<Props> = ({ leads, onClose, onUpdateLead, o
       >
       {/* ── Top Fixed Header & Toolbar ────────────────────────────────────── */}
       <div style={{ padding: 'max(8px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) 0 max(12px, env(safe-area-inset-left))', flexShrink: 0 }}>
-        {/* ── Header Row ────────────────────────────────────────────────────── */}
-        <div className="admin-header-row" style={{ marginBottom: '8px' }}>
-        <div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-            <div style={{ display: 'flex', alignItems: 'center', marginRight: '6px' }} title={isDark ? 'Vitality Reclutas' : 'Vitality Prospecc'}>
-              <img
-                src={isDark ? '/vitality_symbol_dark.png' : '/vitality_symbol.png'}
-                alt="Vitality"
-                style={{ width: '30px', height: '30px', objectFit: 'contain' }}
-              />
-            </div>
-            {/* Perfil Autenticado con Google o Botón de Ingreso */}
-            {currentUser ? (
-              <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                <div
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '6px',
-                    padding: '2px 8px 2px 3px',
-                    borderRadius: '20px',
-                    background: isDark ? '#1E293B' : '#FFFFFF',
-                    border: isDark ? '1px solid #334155' : '1px solid #CBD5E1',
-                    boxShadow: '0 1px 2px rgba(0,0,0,0.05)'
-                  }}
-                  title={`Conectado: ${currentUser.email}`}
-                >
-                  {currentUser.photoURL ? (
-                    <img
-                      src={currentUser.photoURL}
-                      alt={currentUser.displayName || ''}
-                      style={{ width: '22px', height: '22px', borderRadius: '50%', objectFit: 'cover' }}
-                    />
-                  ) : (
-                    <div style={{ width: '22px', height: '22px', borderRadius: '50%', background: '#004D99', color: 'white', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '0.65rem', fontWeight: 700 }}>
-                      {(currentUser.displayName || currentUser.email || 'U')[0].toUpperCase()}
-                    </div>
-                  )}
-                  <span style={{ fontSize: '0.75rem', fontWeight: 700, color: isDark ? '#F8FAFC' : '#1E293B', paddingRight: '4px' }}>
-                    {currentUser.displayName ? currentUser.displayName.split(' ')[0] : 'Usuario'}
-                  </span>
-                </div>
+        {/* ── Header Row: Usuario + Vistas SuperAdmin (botones ovalados) ──── */}
+        <div className="admin-top-bar">
+          <div style={{ display: 'flex', alignItems: 'center', marginRight: '2px', flexShrink: 0 }} title={isDark ? 'Vitality Reclutas' : 'Vitality Prospecc'}>
+            <img
+              src={isDark ? '/vitality_symbol_dark.png' : '/vitality_symbol.png'}
+              alt="Vitality"
+              style={{ width: '30px', height: '30px', objectFit: 'contain' }}
+            />
+          </div>
 
-                {/* Sincronizador de Agenda Google Contacts */}
-                <button
-                  type="button"
-                  onClick={() => handleSyncContacts()}
-                  disabled={isSyncingContacts}
-                  style={{
-                    border: isDark ? '1px solid #334155' : '1px solid #CBD5E1',
-                    background: isDark ? '#1E293B' : '#FFFFFF',
-                    color: isDark ? '#60A5FA' : '#004D99',
-                    borderRadius: '50%',
-                    width: '28px',
-                    height: '28px',
-                    padding: 0,
-                    cursor: 'pointer',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    boxShadow: '0 1px 2px rgba(0,0,0,0.05)',
-                    transition: 'all 0.2s ease'
-                  }}
-                  title="Sincronizar contactos"
-                  aria-label="Sincronizar contactos"
-                >
-                  <span style={{ display: 'inline-flex', animation: isSyncingContacts ? 'spin 1s linear infinite' : 'none' }}>
-                    <Icons.Refresh />
-                  </span>
-                </button>
-
-                {/* Salir */}
-                <button
-                  type="button"
-                  onClick={handleLogout}
-                  style={{
-                    border: 'none',
-                    background: 'transparent',
-                    color: isDark ? '#94A3B8' : '#64748B',
-                    fontSize: '0.72rem',
-                    cursor: 'pointer',
-                    padding: '2px 4px'
-                  }}
-                  title="Cerrar sesión"
-                >
-                  Salir
-                </button>
-              </div>
-            ) : (
-              <button
-                type="button"
-                onClick={() => handleGoogleLogin()}
-                disabled={isAuthLoading}
+          {/* Perfil Autenticado con Google o Botón de Ingreso */}
+          {currentUser ? (
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
+              <div
                 style={{
-                  background: isDark ? '#1E293B' : '#FFFFFF',
-                  color: isDark ? '#F8FAFC' : '#1E293B',
-                  border: isDark ? '1.5px solid #334155' : '1.5px solid #CBD5E1',
-                  borderRadius: '20px',
-                  padding: '3px 12px',
-                  fontSize: '0.78rem',
-                  fontWeight: 700,
-                  cursor: 'pointer',
                   display: 'flex',
                   alignItems: 'center',
                   gap: '6px',
+                  padding: '2px 8px 2px 3px',
+                  borderRadius: '20px',
+                  background: isDark ? '#1E293B' : '#FFFFFF',
+                  border: isDark ? '1px solid #334155' : '1px solid #CBD5E1',
                   boxShadow: '0 1px 2px rgba(0,0,0,0.05)',
-                  transition: 'all 0.2s ease'
+                  flexShrink: 0
                 }}
-                title="Iniciar sesión para acceder al CRM de Vitality"
+                title={`Conectado: ${currentUser.email}`}
               >
-                <Icons.Google />
-                <span>{isAuthLoading ? 'Conectando...' : 'Iniciar Sesión'}</span>
-              </button>
-            )}
-
-            {/* Selector de Vista de Asesor / Consolidado (Exclusivo UltraAdmin) */}
-            {Boolean(currentUser && (userProfile?.role === 'ultra_admin' || currentUser.email === 'mipropiadinastia@gmail.com')) && (
-              <div style={{ display: 'flex', alignItems: 'center', gap: '3px', background: isDark ? '#1E293B' : '#F1F5F9', padding: '2px 4px', borderRadius: '16px', border: isDark ? '1px solid #334155' : '1px solid #CBD5E1' }}>
-                <span style={{ fontSize: '0.68rem', fontWeight: 700, color: isDark ? '#94A3B8' : '#64748B', padding: '0 4px' }}>Vista:</span>
-                <button
-                  type="button"
-                  onClick={() => setSelectedRep('ALL')}
-                  style={{
-                    background: selectedRep === 'ALL' ? (isDark ? '#3B82F6' : '#004D99') : 'transparent',
-                    color: selectedRep === 'ALL' ? '#FFFFFF' : (isDark ? '#94A3B8' : '#475569'),
-                    border: 'none',
-                    borderRadius: '12px',
-                    padding: '2px 8px',
-                    fontSize: '0.72rem',
-                    fontWeight: selectedRep === 'ALL' ? 700 : 500,
-                    cursor: 'pointer'
-                  }}
-                >
-                  Todos
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setSelectedRep('Jangel')}
-                  style={{
-                    background: (selectedRep === 'Jangel' || selectedRep === 'Jose Angel') ? (isDark ? '#3B82F6' : '#004D99') : 'transparent',
-                    color: (selectedRep === 'Jangel' || selectedRep === 'Jose Angel') ? '#FFFFFF' : (isDark ? '#94A3B8' : '#475569'),
-                    border: 'none',
-                    borderRadius: '12px',
-                    padding: '2px 8px',
-                    fontSize: '0.72rem',
-                    fontWeight: (selectedRep === 'Jangel' || selectedRep === 'Jose Angel') ? 700 : 500,
-                    cursor: 'pointer'
-                  }}
-                >
-                  Jangel
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setSelectedRep('Ric')}
-                  style={{
-                    background: (selectedRep === 'Ric' || selectedRep === 'Ricfel') ? (isDark ? '#F59E0B' : '#D97706') : 'transparent',
-                    color: (selectedRep === 'Ric' || selectedRep === 'Ricfel') ? '#FFFFFF' : (isDark ? '#94A3B8' : '#475569'),
-                    border: 'none',
-                    borderRadius: '12px',
-                    padding: '2px 8px',
-                    fontSize: '0.72rem',
-                    fontWeight: (selectedRep === 'Ric' || selectedRep === 'Ricfel') ? 700 : 500,
-                    cursor: 'pointer'
-                  }}
-                >
-                  Ric
-                </button>
+                {currentUser.photoURL ? (
+                  <img
+                    src={currentUser.photoURL}
+                    alt={currentUser.displayName || ''}
+                    style={{ width: '22px', height: '22px', borderRadius: '50%', objectFit: 'cover' }}
+                  />
+                ) : (
+                  <div style={{ width: '22px', height: '22px', borderRadius: '50%', background: '#004D99', color: 'white', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '0.65rem', fontWeight: 700 }}>
+                    {(currentUser.displayName || currentUser.email || 'U')[0].toUpperCase()}
+                  </div>
+                )}
+                <span style={{ fontSize: '0.75rem', fontWeight: 700, color: isDark ? '#F8FAFC' : '#1E293B', paddingRight: '4px', whiteSpace: 'nowrap' }}>
+                  {currentUser.displayName ? currentUser.displayName.split(' ')[0] : 'Usuario'}
+                </span>
               </div>
-            )}
-            
-          </div>
-        </div>
 
-        {/* Action Controls */}
-        <div style={{ display: 'flex', gap: '6px', alignItems: 'center', flexWrap: 'wrap' }}>
-          {/* View mode toggle: 3 Full-Screen Views */}
-          <div style={{ display: 'flex', background: isDark ? '#1E293B' : '#E2E8F0', padding: '2px', borderRadius: '8px', gap: '2px', border: isDark ? '1px solid #334155' : 'none', transition: 'all 0.25s ease' }}>
-            {isPortalAuthorized && (
+              {/* Sincronizador de Agenda Google Contacts */}
               <button
                 type="button"
-                onClick={() => setIsPortalOpen(true)}
+                onClick={() => handleSyncContacts()}
+                disabled={isSyncingContacts}
                 style={{
-                  border: isDark ? '1px solid rgba(124, 58, 237, 0.4)' : '1px solid #C4B5FD',
-                  padding: '5px 10px',
-                  borderRadius: '6px',
+                  border: isDark ? '1px solid #334155' : '1px solid #CBD5E1',
+                  background: isDark ? '#1E293B' : '#FFFFFF',
+                  color: isDark ? '#60A5FA' : '#004D99',
+                  borderRadius: '50%',
+                  width: '28px',
+                  height: '28px',
+                  padding: 0,
                   cursor: 'pointer',
-                  fontWeight: 700,
-                  fontSize: '0.78rem',
-                  background: isDark ? 'rgba(124, 58, 237, 0.22)' : '#EDE9FE',
-                  color: isDark ? '#C4B5FD' : '#7C3AED',
                   display: 'flex',
                   alignItems: 'center',
-                  gap: '5px',
-                  boxShadow: '0 1px 2px rgba(124, 58, 237, 0.15)',
-                  transition: 'all 0.15s ease'
+                  justifyContent: 'center',
+                  boxShadow: '0 1px 2px rgba(0,0,0,0.05)',
+                  transition: 'all 0.2s ease',
+                  flexShrink: 0
                 }}
-                title="Portal de administración de usuarios y leads"
+                title="Sincronizar contactos"
+                aria-label="Sincronizar contactos"
               >
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-                  <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>
-                </svg>
-                <span className="hidden sm:inline">Portal</span>
-              </button>
-            )}
-            <button
-              onClick={() => setViewMode('spreadsheet')}
-              style={{
-                border: 'none',
-                padding: '5px 8px',
-                borderRadius: '6px',
-                cursor: 'pointer',
-                fontWeight: 600,
-                fontSize: '0.78rem',
-                background: viewMode === 'spreadsheet' ? (isDark ? '#0F172A' : '#FFFFFF') : 'transparent',
-                color: viewMode === 'spreadsheet' ? (isDark ? '#60A5FA' : '#004D99') : (isDark ? '#94A3B8' : '#64748B'),
-                boxShadow: viewMode === 'spreadsheet' ? (isDark ? '0 1px 3px rgba(0,0,0,0.4)' : '0 1px 3px rgba(0,0,0,0.1)') : 'none',
-                display: 'flex',
-                alignItems: 'center',
-                gap: '5px',
-                transition: 'all 0.15s ease'
-              }}
-              title="Vista de hoja de cálculo"
-            >
-              <Icons.Table />
-              <span className="hidden sm:inline">Spread</span>
-            </button>
-            <button
-              onClick={() => setViewMode('crm')}
-              style={{
-                border: 'none',
-                padding: '5px 8px',
-                borderRadius: '6px',
-                cursor: 'pointer',
-                fontWeight: 600,
-                fontSize: '0.78rem',
-                background: viewMode === 'crm' ? (isDark ? '#0F172A' : '#FFFFFF') : 'transparent',
-                color: viewMode === 'crm' ? (isDark ? '#60A5FA' : '#004D99') : (isDark ? '#94A3B8' : '#64748B'),
-                boxShadow: viewMode === 'crm' ? (isDark ? '0 1px 3px rgba(0,0,0,0.4)' : '0 1px 3px rgba(0,0,0,0.1)') : 'none',
-                display: 'flex',
-                alignItems: 'center',
-                gap: '5px',
-                transition: 'all 0.15s ease'
-              }}
-              title="Vista Kanban CRM"
-            >
-              <Icons.Kanban />
-              <span className="hidden sm:inline">Kanban</span>
-            </button>
-            <button
-              onClick={() => setViewMode('campaigns')}
-              style={{
-                border: 'none',
-                padding: '5px 8px',
-                borderRadius: '6px',
-                cursor: 'pointer',
-                fontWeight: 700,
-                fontSize: '0.78rem',
-                background: viewMode === 'campaigns' ? '#10B981' : 'transparent',
-                color: viewMode === 'campaigns' ? '#FFFFFF' : '#059669',
-                boxShadow: viewMode === 'campaigns' ? '0 1px 3px rgba(16,185,129,0.28)' : 'none',
-                display: 'flex',
-                alignItems: 'center',
-                gap: '5px'
-              }}
-              title="Vista de Campañas WhatsApp"
-            >
-              <Icons.MessageCircle />
-              <span className="hidden sm:inline">Campañas</span>
-              {selectedLeadIds.length > 0 && (
-                <span
-                  style={{
-                    background: viewMode === 'campaigns' ? '#FFFFFF' : '#10B981',
-                    color: viewMode === 'campaigns' ? '#059669' : '#FFFFFF',
-                    borderRadius: '10px',
-                    padding: '0 6px',
-                    fontSize: '0.68rem',
-                    fontWeight: 800
-                  }}
-                >
-                  {selectedLeadIds.length}
+                <span style={{ display: 'inline-flex', animation: isSyncingContacts ? 'spin 1s linear infinite' : 'none' }}>
+                  <Icons.Refresh />
                 </span>
-              )}
-            </button>
+              </button>
+
+              {/* Salir */}
+              <button
+                type="button"
+                onClick={handleLogout}
+                style={{
+                  border: 'none',
+                  background: 'transparent',
+                  color: isDark ? '#94A3B8' : '#64748B',
+                  fontSize: '0.72rem',
+                  cursor: 'pointer',
+                  padding: '2px 4px',
+                  flexShrink: 0,
+                  whiteSpace: 'nowrap'
+                }}
+                title="Cerrar sesión"
+              >
+                Salir
+              </button>
+            </div>
+          ) : (
             <button
-              onClick={() => setViewMode('calendar')}
+              type="button"
+              onClick={() => handleGoogleLogin()}
+              disabled={isAuthLoading}
               style={{
-                border: 'none',
-                padding: '5px 8px',
-                borderRadius: '6px',
-                cursor: 'pointer',
-                fontWeight: 600,
+                background: isDark ? '#1E293B' : '#FFFFFF',
+                color: isDark ? '#F8FAFC' : '#1E293B',
+                border: isDark ? '1.5px solid #334155' : '1.5px solid #CBD5E1',
+                borderRadius: '20px',
+                padding: '3px 12px',
                 fontSize: '0.78rem',
-                background: viewMode === 'calendar' ? (isDark ? '#0F172A' : '#FFFFFF') : 'transparent',
-                color: viewMode === 'calendar' ? (isDark ? '#60A5FA' : '#004D99') : (isDark ? '#94A3B8' : '#64748B'),
-                boxShadow: viewMode === 'calendar' ? (isDark ? '0 1px 3px rgba(0,0,0,0.4)' : '0 1px 3px rgba(0,0,0,0.1)') : 'none',
-                display: 'flex',
-                alignItems: 'center',
-                gap: '5px',
-                transition: 'all 0.15s ease'
-              }}
-              title="Vista de calendario"
-            >
-              <Icons.Calendar />
-              <span className="hidden sm:inline">Calendario</span>
-            </button>
-          </div>
-
-          {/* Toggle Expand all texts button (SVG only) */}
-          {viewMode === 'spreadsheet' && (
-            <button
-              onClick={() => setExpandAllTexts(!expandAllTexts)}
-              style={{
-                background: expandAllTexts 
-                  ? (isDark ? 'rgba(59, 130, 246, 0.2)' : '#F0F5FA') 
-                  : (isDark ? '#1E293B' : '#FFFFFF'),
-                color: isDark ? '#60A5FA' : '#004D99',
-                border: isDark ? '1px solid #334155' : '1px solid #CBD5E1',
-                borderRadius: '8px',
-                padding: '6px 8px',
-                cursor: 'pointer',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                transition: 'all 0.2s ease'
-              }}
-              title={expandAllTexts ? 'Contraer textos' : 'Expandir textos'}
-            >
-              {expandAllTexts ? <Icons.ChevronUp /> : <Icons.ChevronDown />}
-            </button>
-          )}
-
-          {/* Export CSV button (CRM Standard) */}
-          <button
-            onClick={exportCSV}
-            style={{
-              background: isDark ? '#1E293B' : '#FFFFFF',
-              color: isDark ? '#E2E8F0' : '#334155',
-              border: isDark ? '1px solid #334155' : '1px solid #CBD5E1',
-              borderRadius: '8px',
-              padding: '6px 8px',
-              cursor: 'pointer',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              transition: 'all 0.2s ease'
-            }}
-            title="Descargar CSV"
-          >
-            <Icons.Download />
-          </button>
-
-          {/* Export Google Contacts CSV button */}
-          
-
-          {/* PWA Install Button */}
-          <InstallAppButton variant="admin-icon" isDark={isDark} />
-
-          {/* Back to Prospecc button (SVG only) */}
-          <button
-            onClick={onClose}
-            style={{
-              background: '#004D99',
-              color: 'white',
-              border: 'none',
-              borderRadius: '8px',
-              padding: '6px 8px',
-              cursor: 'pointer',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              boxShadow: '0 2px 5px rgba(37,99,235,0.25)'
-            }}
-            title="Volver al formulario"
-          >
-            <Icons.ArrowLeft />
-          </button>
-        </div>
-      </div>
-
-      {/* ── Filter & Columns Toolbar ──────────────────────────────────────── */}
-      {viewMode !== 'campaigns' && viewMode !== 'calendar' && (
-      <div style={{ display: 'flex', gap: '8px', marginBottom: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
-        {/* Search Input */}
-        <div style={{ position: 'relative', flex: '1 1 180px', minWidth: '160px' }}>
-          <div style={{ position: 'absolute', left: '10px', top: '10px', color: '#94A3B8' }}>
-            <Icons.Search />
-          </div>
-          <input
-            type="text"
-            value={searchTerm}
-            onChange={(e) => setSearchTerm(e.target.value)}
-            placeholder={`Buscar en ${activeTab === '__ALL__' ? 'todas' : activeTab}...`}
-            style={{
-              width: '100%',
-              padding: '7px 10px 7px 32px',
-              borderRadius: '8px',
-              border: isDark ? '1px solid #334155' : '1px solid #CBD5E1', background: isDark ? '#1E293B' : '#FFFFFF', color: isDark ? '#F8FAFC' : '#1E293B', outline: 'none', fontSize: '0.82rem'
-            }}
-          />
-        </div>
-
-        {/* Toggle Filtro: Solo No Agendados */}
-        <button
-          type="button"
-          onClick={() => setOnlyUnsavedContacts(!onlyUnsavedContacts)}
-          style={{
-            border: onlyUnsavedContacts 
-              ? '1.5px solid #F59E0B' 
-              : (isDark ? '1px solid #334155' : '1px solid #CBD5E1'),
-            background: onlyUnsavedContacts 
-              ? (isDark ? 'rgba(245, 158, 11, 0.25)' : '#FEF3C7') 
-              : (isDark ? '#1E293B' : '#FFFFFF'),
-            color: onlyUnsavedContacts 
-              ? (isDark ? '#FBBF24' : '#B45309') 
-              : (isDark ? '#94A3B8' : '#64748B'),
-            borderRadius: '8px',
-            padding: '7px 9px',
-            fontSize: '0.78rem',
-            fontWeight: 700,
-            cursor: 'pointer',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            boxShadow: '0 1px 2px rgba(0,0,0,0.05)',
-            transition: 'all 0.2s ease',
-            whiteSpace: 'nowrap'
-          }}
-          title={onlyUnsavedContacts ? 'Mostrando solo contactos no agendados (clic para ver todos)' : 'Filtrar para ver únicamente prospectos que no están en tu agenda'}
-          aria-label={onlyUnsavedContacts ? 'No Agendados' : 'Solo No Agendados'}
-        >
-          <Icons.ContactUnsaved />
-        </button>
-
-        {/* Active Column Filters Indicator & Reset */}
-        {Object.keys(columnFilters).length > 0 && (
-          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
-            <span style={{ fontSize: '0.78rem', color: '#004D99', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '4px' }}>
-              <Icons.Filter />
-              <span>Filtros activos ({Object.keys(columnFilters).length})</span>
-            </span>
-            <button
-              type="button"
-              onClick={() => setColumnFilters({})}
-              style={{
-                background: '#F0F5FA',
-                border: '1px solid #A3C7EB',
-                color: '#003870',
-                borderRadius: '6px',
-                padding: '4px 8px',
-                fontSize: '0.75rem',
-                fontWeight: 600,
-                cursor: 'pointer'
-              }}
-              title="Limpiar todos los filtros de columnas"
-            >
-              Limpiar filtros
-            </button>
-          </div>
-        )}
-
-        {/* ── Botón de Acciones Masivas (3 cubos isométricos) ── */}
-        <button
-          type="button"
-          onClick={() => setIsBatchModalOpen(true)}
-          style={{
-            background: selectedLeadIds.length > 0 
-              ? (isDark ? 'rgba(16, 185, 129, 0.22)' : '#ECFDF5') 
-              : (isDark ? '#1E293B' : '#FFFFFF'),
-            color: selectedLeadIds.length > 0 
-              ? (isDark ? '#34D399' : '#059669') 
-              : (isDark ? '#E2E8F0' : '#475569'),
-            border: isDark 
-              ? `1.5px solid ${selectedLeadIds.length > 0 ? '#059669' : '#334155'}` 
-              : `1.5px solid ${selectedLeadIds.length > 0 ? '#6EE7B7' : '#CBD5E1'}`,
-            borderRadius: '8px',
-            padding: '7px 9px',
-            fontSize: '0.82rem',
-            fontWeight: 700,
-            cursor: 'pointer',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            gap: '6px',
-            boxShadow: selectedLeadIds.length > 0 ? '0 1px 4px rgba(16,185,129,0.25)' : 'none',
-            transition: 'all 0.2s ease'
-          }}
-          title="Acciones masivas con leads seleccionados (Etapa CRM, Mover a pestaña, Nueva pestaña)"
-          aria-label="Acciones masivas"
-        >
-          {/* 3 Isometric Cubes SVG Icon */}
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M12 2L19.5 6.33V15L12 19.33L4.5 15V6.33L12 2Z" />
-            <path d="M12 2V10.66M12 10.66L4.5 6.33M12 10.66L19.5 6.33" />
-            <path d="M12 10.66V19.33" />
-            <path d="M4.5 6.33L12 10.66" />
-          </svg>
-          {selectedLeadIds.length > 0 && (
-            <span
-              style={{
-                background: '#10B981',
-                color: '#FFFFFF',
-                borderRadius: '10px',
-                padding: '0 6px',
-                fontSize: '0.68rem',
-                fontWeight: 800
-              }}
-            >
-              {selectedLeadIds.length}
-            </span>
-          )}
-        </button>
-
-        {/* ── Botón Importar Contactos (Google, Móvil, vCard / iOS) ── */}
-        <button
-          type="button"
-          onClick={() => setIsImportModalOpen(true)}
-          style={{
-            background: isDark ? '#1E293B' : '#FFFFFF',
-            color: isDark ? '#60A5FA' : '#004D99',
-            border: isDark ? '1px solid #334155' : '1px solid #CBD5E1',
-            borderRadius: '8px',
-            padding: '7px 11px',
-            fontSize: '0.82rem',
-            fontWeight: 600,
-            cursor: 'pointer',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '6px',
-            transition: 'all 0.2s ease'
-          }}
-          title="Importar contactos desde Google, celular o vCard (iOS / iPhone)"
-        >
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
-            <circle cx="8.5" cy="7" r="4" />
-            <line x1="20" y1="8" x2="20" y2="14" />
-            <line x1="23" y1="11" x2="17" y2="11" />
-          </svg>
-          <span className="hidden sm:inline">Importar</span>
-        </button>
-
-        {/* ── Menú de Columnas y Reordenamiento Dinámico (Sin Presets, Persistente) ── */}
-        {viewMode === 'spreadsheet' && (
-          <div style={{ position: 'relative' }}>
-            <button
-              type="button"
-              onClick={() => setIsColMenuOpen(!isColMenuOpen)}
-              style={{
-                background: orderedVisibleColumns.length < DEFAULT_COLUMN_KEYS.length 
-                  ? (isDark ? 'rgba(59, 130, 246, 0.2)' : '#F0F5FA') 
-                  : (isDark ? '#1E293B' : '#FFFFFF'),
-                color: orderedVisibleColumns.length < DEFAULT_COLUMN_KEYS.length 
-                  ? (isDark ? '#60A5FA' : '#004D99') 
-                  : (isDark ? '#E2E8F0' : '#475569'),
-                border: isDark 
-                  ? `1.5px solid ${orderedVisibleColumns.length < DEFAULT_COLUMN_KEYS.length ? '#2563EB' : '#334155'}` 
-                  : `1.5px solid ${orderedVisibleColumns.length < DEFAULT_COLUMN_KEYS.length ? '#93C5FD' : '#CBD5E1'}`,
-                borderRadius: '8px',
-                padding: '7px 12px',
-                fontSize: '0.82rem',
-                fontWeight: 600,
+                fontWeight: 700,
                 cursor: 'pointer',
                 display: 'flex',
                 alignItems: 'center',
                 gap: '6px',
-                transition: 'all 0.2s ease'
+                boxShadow: '0 1px 2px rgba(0,0,0,0.05)',
+                transition: 'all 0.2s ease',
+                flexShrink: 0
               }}
-              title="Personalizar columnas visibles y reordenar con arrastre"
+              title="Iniciar sesión para acceder al CRM de Vitality"
             >
-              <Icons.Columns />
-              <span>Columnas ({orderedVisibleColumns.length}/{DEFAULT_COLUMN_KEYS.length})</span>
-              <Icons.ChevronDown />
+              <Icons.Google />
+              <span>{isAuthLoading ? 'Conectando...' : 'Iniciar Sesión'}</span>
+            </button>
+          )}
+
+          {/* Selector de Vista de Asesor / Consolidado (Exclusivo UltraAdmin) — Botones ovalados al lado del usuario */}
+          {Boolean(currentUser && (userProfile?.role === 'ultra_admin' || currentUser.email === 'mipropiadinastia@gmail.com')) && (
+            <div style={{ display: 'flex', alignItems: 'center', gap: '4px', flexShrink: 0 }}>
+              {[
+                { key: 'ALL', label: 'Todos', activeBg: isDark ? '#3B82F6' : '#004D99', activeBorder: '#60A5FA', isActive: selectedRep === 'ALL' },
+                { key: 'Jangel', label: 'Jangel', activeBg: isDark ? '#3B82F6' : '#004D99', activeBorder: '#60A5FA', isActive: selectedRep === 'Jangel' || selectedRep === 'Jose Angel' },
+                { key: 'Ric', label: 'Ric', activeBg: isDark ? '#F59E0B' : '#D97706', activeBorder: '#FBBF24', isActive: selectedRep === 'Ric' || selectedRep === 'Ricfel' },
+                { key: 'Sami', label: 'Sami', activeBg: '#6D28D9', activeBorder: '#A78BFA', isActive: selectedRep === 'Sami' },
+                { key: 'Marce', label: 'Marce', activeBg: '#BE185D', activeBorder: '#F472B6', isActive: selectedRep === 'Marce' }
+              ].map((rep) => (
+                <button
+                  key={rep.key}
+                  type="button"
+                  onClick={() => setSelectedRep(rep.key as AdminRep)}
+                  style={{
+                    background: rep.isActive ? rep.activeBg : (isDark ? '#1E293B' : '#FFFFFF'),
+                    color: rep.isActive ? '#FFFFFF' : (isDark ? '#CBD5E1' : '#334155'),
+                    border: rep.isActive
+                      ? `1px solid ${rep.activeBorder}`
+                      : (isDark ? '1px solid #334155' : '1px solid #CBD5E1'),
+                    borderRadius: '20px',
+                    padding: '4px 10px',
+                    fontSize: '0.72rem',
+                    fontWeight: rep.isActive ? 700 : 600,
+                    cursor: 'pointer',
+                    whiteSpace: 'nowrap',
+                    flexShrink: 0,
+                    boxShadow: '0 1px 2px rgba(0,0,0,0.05)',
+                    transition: 'all 0.15s ease'
+                  }}
+                >
+                  {rep.label}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {/* ── Toolbar Grid 2x2: Izquierda (Vistas + Buscador) | Derecha (Bloque 3x2) ── */}
+        <div className="admin-toolbar-grid">
+          {/* Fila 1, Izquierda: Vistas + Expandir + Instalar PWA */}
+          <div className="touch-scroll-x" style={{ display: 'flex', gap: '6px', alignItems: 'center', minWidth: 0 }}>
+            <div style={{ display: 'flex', background: isDark ? '#1E293B' : '#E2E8F0', padding: '2px', borderRadius: '8px', gap: '2px', border: isDark ? '1px solid #334155' : 'none', transition: 'all 0.25s ease', flexShrink: 0 }}>
+              {isPortalAuthorized && (
+                <button
+                  type="button"
+                  onClick={() => setIsPortalOpen(true)}
+                  style={{
+                    border: isDark ? '1px solid rgba(124, 58, 237, 0.4)' : '1px solid #C4B5FD',
+                    padding: '5px 8px',
+                    borderRadius: '6px',
+                    cursor: 'pointer',
+                    fontWeight: 700,
+                    fontSize: '0.78rem',
+                    background: isDark ? 'rgba(124, 58, 237, 0.22)' : '#EDE9FE',
+                    color: isDark ? '#C4B5FD' : '#7C3AED',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '5px',
+                    boxShadow: '0 1px 2px rgba(124, 58, 237, 0.15)',
+                    transition: 'all 0.15s ease'
+                  }}
+                  title="Portal administrativo"
+                >
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                    <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>
+                  </svg>
+                  <span className="hidden sm:inline">Portal</span>
+                </button>
+              )}
+              <button
+                onClick={() => setViewMode('spreadsheet')}
+                style={{
+                  border: 'none',
+                  padding: '5px 8px',
+                  borderRadius: '6px',
+                  cursor: 'pointer',
+                  fontWeight: 600,
+                  fontSize: '0.78rem',
+                  background: viewMode === 'spreadsheet' ? (isDark ? '#0F172A' : '#FFFFFF') : 'transparent',
+                  color: viewMode === 'spreadsheet' ? (isDark ? '#60A5FA' : '#004D99') : (isDark ? '#94A3B8' : '#64748B'),
+                  boxShadow: viewMode === 'spreadsheet' ? (isDark ? '0 1px 3px rgba(0,0,0,0.4)' : '0 1px 3px rgba(0,0,0,0.1)') : 'none',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '5px',
+                  transition: 'all 0.15s ease'
+                }}
+                title="Hoja de cálculo"
+              >
+                <Icons.Table />
+                <span className="hidden sm:inline">Spread</span>
+              </button>
+              <button
+                onClick={() => setViewMode('crm')}
+                style={{
+                  border: 'none',
+                  padding: '5px 8px',
+                  borderRadius: '6px',
+                  cursor: 'pointer',
+                  fontWeight: 600,
+                  fontSize: '0.78rem',
+                  background: viewMode === 'crm' ? (isDark ? '#0F172A' : '#FFFFFF') : 'transparent',
+                  color: viewMode === 'crm' ? (isDark ? '#60A5FA' : '#004D99') : (isDark ? '#94A3B8' : '#64748B'),
+                  boxShadow: viewMode === 'crm' ? (isDark ? '0 1px 3px rgba(0,0,0,0.4)' : '0 1px 3px rgba(0,0,0,0.1)') : 'none',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '5px',
+                  transition: 'all 0.15s ease'
+                }}
+                title="Vista Kanban"
+              >
+                <Icons.Kanban />
+                <span className="hidden sm:inline">Kanban</span>
+              </button>
+              <button
+                onClick={() => setViewMode('campaigns')}
+                style={{
+                  border: 'none',
+                  padding: '5px 8px',
+                  borderRadius: '6px',
+                  cursor: 'pointer',
+                  fontWeight: 700,
+                  fontSize: '0.78rem',
+                  background: viewMode === 'campaigns' ? '#10B981' : 'transparent',
+                  color: viewMode === 'campaigns' ? '#FFFFFF' : '#059669',
+                  boxShadow: viewMode === 'campaigns' ? '0 1px 3px rgba(16,185,129,0.28)' : 'none',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '5px'
+                }}
+                title="Campañas WhatsApp"
+              >
+                <Icons.MessageCircle />
+                <span className="hidden sm:inline">Campañas</span>
+                {selectedLeadIds.length > 0 && (
+                  <span
+                    style={{
+                      background: viewMode === 'campaigns' ? '#FFFFFF' : '#10B981',
+                      color: viewMode === 'campaigns' ? '#059669' : '#FFFFFF',
+                      borderRadius: '10px',
+                      padding: '0 6px',
+                      fontSize: '0.68rem',
+                      fontWeight: 800
+                    }}
+                  >
+                    {selectedLeadIds.length}
+                  </span>
+                )}
+              </button>
+              <button
+                onClick={() => setViewMode('calendar')}
+                style={{
+                  border: 'none',
+                  padding: '5px 8px',
+                  borderRadius: '6px',
+                  cursor: 'pointer',
+                  fontWeight: 600,
+                  fontSize: '0.78rem',
+                  background: viewMode === 'calendar' ? (isDark ? '#0F172A' : '#FFFFFF') : 'transparent',
+                  color: viewMode === 'calendar' ? (isDark ? '#60A5FA' : '#004D99') : (isDark ? '#94A3B8' : '#64748B'),
+                  boxShadow: viewMode === 'calendar' ? (isDark ? '0 1px 3px rgba(0,0,0,0.4)' : '0 1px 3px rgba(0,0,0,0.1)') : 'none',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '5px',
+                  transition: 'all 0.15s ease'
+                }}
+                title="Vista calendario"
+              >
+                <Icons.Calendar />
+                <span className="hidden sm:inline">Calendario</span>
+              </button>
+            </div>
+
+            {/* Toggle Expand all texts button (SVG only) */}
+            {viewMode === 'spreadsheet' && (
+              <button
+                onClick={() => setExpandAllTexts(!expandAllTexts)}
+                style={{
+                  background: expandAllTexts 
+                    ? (isDark ? 'rgba(59, 130, 246, 0.2)' : '#F0F5FA') 
+                    : (isDark ? '#1E293B' : '#FFFFFF'),
+                  color: isDark ? '#60A5FA' : '#004D99',
+                  border: isDark ? '1px solid #334155' : '1px solid #CBD5E1',
+                  borderRadius: '8px',
+                  height: '32px',
+                  padding: '0 8px',
+                  cursor: 'pointer',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  transition: 'all 0.2s ease',
+                  flexShrink: 0
+                }}
+                title={expandAllTexts ? 'Contraer textos' : 'Expandir textos'}
+              >
+                {expandAllTexts ? <Icons.ChevronUp /> : <Icons.ChevronDown />}
+              </button>
+            )}
+
+            {/* PWA Install Button */}
+            <div style={{ flexShrink: 0 }}>
+              <InstallAppButton variant="admin-icon" isDark={isDark} />
+            </div>
+          </div>
+
+          {/* Fila 1, Derecha: Bloque superior 3x2 -> [+], [Columnas y orden], [Retroceso] */}
+          <div className="admin-action-cluster-row">
+            {/* 1. Add Lead Manually Button (+) */}
+            <button
+              type="button"
+              className="admin-action-btn-3x2"
+              onClick={() => {
+                const defaultTab = activeTab !== '__ALL__'
+                  ? activeTab
+                  : (leadCategoryView === 'reclutas' ? DEFAULT_REC_TABS[0] : (sheetTabs[0] || 'Prospecc'));
+                setNewLeadTargetTab(defaultTab);
+                setNewLeadTabMode('existing');
+                setNewLeadCustomTab('');
+                setNewLeadTipo(leadCategoryView === 'reclutas' ? 'rec' : 'cliente');
+                setIsAddLeadModalOpen(true);
+              }}
+              style={{
+                background: isDark ? '#FFFFFF' : '#0F172A',
+                color: isDark ? '#004D99' : '#FFFFFF',
+                border: isDark ? '1.5px solid #3B82F6' : '1.5px solid #475569'
+              }}
+              title="Agregar lead"
+              aria-label="Agregar lead"
+            >
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
+                <line x1="12" y1="5" x2="12" y2="19" />
+                <line x1="5" y1="12" x2="19" y2="12" />
+              </svg>
             </button>
 
-            {/* Dropdown Menu de Gestión de Columnas */}
-            {isColMenuOpen && (
-              <div
-                style={{
-                  position: 'absolute',
-                  right: 0,
-                  top: '110%',
-                  background: isDark ? '#1E293B' : 'white',
-                  borderRadius: '12px',
-                  boxShadow: isDark ? '0 15px 35px rgba(0,0,0,0.6)' : '0 10px 30px rgba(0,0,0,0.15)',
-                  border: isDark ? '1px solid #334155' : '1px solid #CBD5E1',
-                  padding: '14px',
-                  zIndex: 50,
-                  width: '310px',
-                  maxHeight: '440px',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: '8px',
-                  transition: 'all 0.2s ease'
-                }}
-              >
-                {/* Cabecera */}
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingBottom: '6px', borderBottom: isDark ? '1px solid #334155' : '1px solid #F1F5F9' }}>
-                  <div>
-                    <span style={{ fontWeight: 800, fontSize: '0.85rem', color: isDark ? '#F8FAFC' : '#1E293B' }}>Columnas y Orden</span>
-                    <span style={{ display: 'block', fontSize: '0.68rem', color: isDark ? '#94A3B8' : '#64748B' }}>
-                      {orderedVisibleColumns.length} de {DEFAULT_COLUMN_KEYS.length} visibles (arrastra o usa flechas)
-                    </span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setIsColMenuOpen(false)}
-                    style={{ border: 'none', background: 'transparent', cursor: 'pointer', color: '#94A3B8', fontSize: '0.9rem', padding: '2px 6px' }}
-                  >
-                    ✕
-                  </button>
-                </div>
+            {/* 2. Menú de Columnas y Reordenamiento Dinámico */}
+            {viewMode === 'spreadsheet' ? (
+              <div style={{ position: 'relative', width: '100%' }}>
+                <button
+                  type="button"
+                  className="admin-action-btn-3x2"
+                  onClick={() => setIsColMenuOpen(!isColMenuOpen)}
+                  style={{
+                    background: isDark ? '#FFFFFF' : '#0F172A',
+                    color: isDark ? '#004D99' : '#FFFFFF',
+                    border: isDark ? '1.5px solid #3B82F6' : '1.5px solid #475569',
+                    gap: '2px'
+                  }}
+                  title="Personalizar columnas"
+                  aria-label="Personalizar columnas"
+                >
+                  <Icons.Columns />
+                  <Icons.ChevronDown />
+                </button>
 
-                {/* Lista de Columnas reordenable */}
-                <div style={{ overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '3px', flex: 1, maxHeight: '280px', paddingRight: '2px' }}>
-                  {columnConfig.order.map((key, index) => {
-                    const col = COLUMNS.find(c => c.key === key) || { key, label: key, shortLabel: key };
-                    const isVisible = !!columnConfig.visible[key];
-                    const isFirst = index === 0;
-                    const isLast = index === columnConfig.order.length - 1;
-
-                    return (
-                      <div
-                        key={key}
-                        draggable={true}
-                        onDragStart={() => handleColDragStart(index)}
-                        onDragOver={(e) => e.preventDefault()}
-                        onDrop={() => handleColDrop(index)}
-                        style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'space-between',
-                          padding: '5px 6px',
-                          borderRadius: '6px',
-                          fontSize: '0.78rem',
-                          background: isVisible 
-                            ? (isDark ? '#0F172A' : '#F8FAFC') 
-                            : (isDark ? 'rgba(15, 23, 42, 0.4)' : '#F1F5F9'),
-                          border: isDark ? '1px solid #334155' : '1px solid #E2E8F0',
-                          opacity: isVisible ? 1 : 0.6,
-                          transition: 'all 0.15s ease'
-                        }}
-                      >
-                        {/* Izquierda: Drag handle + Checkbox + Nombre */}
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flex: 1, minWidth: 0 }}>
-                          <span
-                            style={{ cursor: 'grab', color: '#94A3B8', display: 'flex', alignItems: 'center' }}
-                            title="Arrastrar para cambiar orden"
-                          >
-                            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round">
-                              <line x1="4" y1="7" x2="20" y2="7" />
-                              <line x1="4" y1="12" x2="20" y2="12" />
-                              <line x1="4" y1="17" x2="20" y2="17" />
-                            </svg>
-                          </span>
-                          <input
-                            type="checkbox"
-                            checked={isVisible}
-                            onChange={() => toggleColumnVisibility(key)}
-                            style={{ cursor: 'pointer', accentColor: '#004D99' }}
-                          />
-                          <span style={{
-                            color: isVisible ? (isDark ? '#F8FAFC' : '#1E293B') : (isDark ? '#64748B' : '#94A3B8'),
-                            fontWeight: isVisible ? 600 : 400,
-                            whiteSpace: 'nowrap',
-                            overflow: 'hidden',
-                            textOverflow: 'ellipsis'
-                          }}>
-                            {col.label}
-                          </span>
-                        </div>
-
-                        {/* Derecha: Flechas Arriba / Abajo para ordenar ágilmente */}
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '2px' }}>
-                          <button
-                            type="button"
-                            disabled={isFirst}
-                            onClick={() => moveColumn(index, 'up')}
-                            style={{
-                              border: 'none',
-                              background: 'transparent',
-                              cursor: isFirst ? 'default' : 'pointer',
-                              opacity: isFirst ? 0.2 : 0.7,
-                              color: isDark ? '#94A3B8' : '#64748B',
-                              padding: '2px',
-                              display: 'flex',
-                              alignItems: 'center'
-                            }}
-                            title="Mover al principio / arriba"
-                          >
-                            <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><polyline points="18 15 12 9 6 15"/></svg>
-                          </button>
-                          <button
-                            type="button"
-                            disabled={isLast}
-                            onClick={() => moveColumn(index, 'down')}
-                            style={{
-                              border: 'none',
-                              background: 'transparent',
-                              cursor: isLast ? 'default' : 'pointer',
-                              opacity: isLast ? 0.2 : 0.7,
-                              color: isDark ? '#94A3B8' : '#64748B',
-                              padding: '2px',
-                              display: 'flex',
-                              alignItems: 'center'
-                            }}
-                            title="Mover al final / abajo"
-                          >
-                            <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
-                          </button>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-
-                {/* Pie: Botón Guardar Persistente y Restablecer */}
-                <div style={{ display: 'flex', gap: '6px', paddingTop: '8px', borderTop: isDark ? '1px solid #334155' : '1px solid #F1F5F9' }}>
-                  <button
-                    type="button"
-                    onClick={handleSaveColumnConfig}
+                {/* Dropdown Menu de Gestión de Columnas */}
+                {isColMenuOpen && (
+                  <div
+                    className="admin-col-menu-dropdown"
                     style={{
-                      flex: 1,
-                      padding: '6px 10px',
-                      borderRadius: '6px',
-                      border: 'none',
-                      background: saveColumnFeedback ? '#10B981' : '#004D99',
-                      color: 'white',
-                      fontSize: '0.78rem',
-                      fontWeight: 700,
-                      cursor: 'pointer',
+                      background: isDark ? '#1E293B' : 'white',
+                      borderRadius: '12px',
+                      boxShadow: isDark ? '0 15px 35px rgba(0,0,0,0.6)' : '0 10px 30px rgba(0,0,0,0.15)',
+                      border: isDark ? '1px solid #334155' : '1px solid #CBD5E1',
+                      padding: '14px',
+                      zIndex: 50,
+                      width: '310px',
+                      maxHeight: '440px',
                       display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      gap: '5px',
+                      flexDirection: 'column',
+                      gap: '8px',
                       transition: 'all 0.2s ease'
                     }}
                   >
-                    {saveColumnFeedback ? (
-                      <>
-                        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
-                        <span>¡Guardado!</span>
-                      </>
-                    ) : (
-                      <span>Guardar configuración</span>
-                    )}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const defVisible: Record<ColumnKey, boolean> = {} as any;
-                      DEFAULT_COLUMN_KEYS.forEach(k => { defVisible[k] = true; });
-                      setColumnConfig({ order: [...DEFAULT_COLUMN_KEYS], visible: defVisible });
-                      try { localStorage.removeItem(LS_COLUMNS_CONFIG); } catch(e) {}
-                    }}
-                    style={{
-                      padding: '6px 10px',
-                      borderRadius: '6px',
-                      border: isDark ? '1px solid #334155' : '1px solid #CBD5E1',
-                      background: 'transparent',
-                      color: isDark ? '#94A3B8' : '#64748B',
-                      fontSize: '0.75rem',
-                      fontWeight: 600,
-                      cursor: 'pointer'
-                    }}
-                    title="Restablecer al orden original de fábrica"
-                  >
-                    Reset
-                  </button>
-                </div>
+                    {/* Cabecera */}
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingBottom: '6px', borderBottom: isDark ? '1px solid #334155' : '1px solid #F1F5F9' }}>
+                      <div>
+                        <span style={{ fontWeight: 800, fontSize: '0.85rem', color: isDark ? '#F8FAFC' : '#1E293B' }}>Columnas y Orden</span>
+                        <span style={{ display: 'block', fontSize: '0.68rem', color: isDark ? '#94A3B8' : '#64748B' }}>
+                          {orderedVisibleColumns.length} de {DEFAULT_COLUMN_KEYS.length} visibles (arrastra o usa flechas)
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setIsColMenuOpen(false)}
+                        style={{ border: 'none', background: 'transparent', cursor: 'pointer', color: '#94A3B8', fontSize: '0.9rem', padding: '2px 6px' }}
+                      >
+                        ✕
+                      </button>
+                    </div>
+
+                    {/* Lista de Columnas reordenable */}
+                    <div style={{ overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '3px', flex: 1, maxHeight: '280px', paddingRight: '2px' }}>
+                      {columnConfig.order.map((key, index) => {
+                        const col = COLUMNS.find(c => c.key === key) || { key, label: key, shortLabel: key };
+                        const isVisible = !!columnConfig.visible[key];
+                        const isFirst = index === 0;
+                        const isLast = index === columnConfig.order.length - 1;
+
+                        return (
+                          <div
+                            key={key}
+                            draggable={true}
+                            onDragStart={() => handleColDragStart(index)}
+                            onDragOver={(e) => e.preventDefault()}
+                            onDrop={() => handleColDrop(index)}
+                            style={{
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'space-between',
+                              padding: '5px 6px',
+                              borderRadius: '6px',
+                              fontSize: '0.78rem',
+                              background: isVisible 
+                                ? (isDark ? '#0F172A' : '#F8FAFC') 
+                                : (isDark ? 'rgba(15, 23, 42, 0.4)' : '#F1F5F9'),
+                              border: isDark ? '1px solid #334155' : '1px solid #E2E8F0',
+                              opacity: isVisible ? 1 : 0.6,
+                              transition: 'all 0.15s ease'
+                            }}
+                          >
+                            {/* Izquierda: Drag handle + Checkbox + Nombre */}
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flex: 1, minWidth: 0 }}>
+                              <span
+                                style={{ cursor: 'grab', color: '#94A3B8', display: 'flex', alignItems: 'center' }}
+                                title="Arrastrar para cambiar orden"
+                              >
+                                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round">
+                                  <line x1="4" y1="7" x2="20" y2="7" />
+                                  <line x1="4" y1="12" x2="20" y2="12" />
+                                  <line x1="4" y1="17" x2="20" y2="17" />
+                                </svg>
+                              </span>
+                              <input
+                                type="checkbox"
+                                checked={isVisible}
+                                onChange={() => toggleColumnVisibility(key)}
+                                style={{ cursor: 'pointer', accentColor: '#004D99' }}
+                              />
+                              <span style={{
+                                color: isVisible ? (isDark ? '#F8FAFC' : '#1E293B') : (isDark ? '#64748B' : '#94A3B8'),
+                                fontWeight: isVisible ? 600 : 400,
+                                whiteSpace: 'nowrap',
+                                overflow: 'hidden',
+                                textOverflow: 'ellipsis'
+                              }}>
+                                {col.label}
+                              </span>
+                            </div>
+
+                            {/* Derecha: Flechas Arriba / Abajo para ordenar ágilmente */}
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '2px' }}>
+                              <button
+                                type="button"
+                                disabled={isFirst}
+                                onClick={() => moveColumn(index, 'up')}
+                                style={{
+                                  border: 'none',
+                                  background: 'transparent',
+                                  cursor: isFirst ? 'default' : 'pointer',
+                                  opacity: isFirst ? 0.2 : 0.7,
+                                  color: isDark ? '#94A3B8' : '#64748B',
+                                  padding: '2px',
+                                  display: 'flex',
+                                  alignItems: 'center'
+                                }}
+                                title="Subir columna"
+                              >
+                                <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><polyline points="18 15 12 9 6 15"/></svg>
+                              </button>
+                              <button
+                                type="button"
+                                disabled={isLast}
+                                onClick={() => moveColumn(index, 'down')}
+                                style={{
+                                  border: 'none',
+                                  background: 'transparent',
+                                  cursor: isLast ? 'default' : 'pointer',
+                                  opacity: isLast ? 0.2 : 0.7,
+                                  color: isDark ? '#94A3B8' : '#64748B',
+                                  padding: '2px',
+                                  display: 'flex',
+                                  alignItems: 'center'
+                                }}
+                                title="Bajar columna"
+                              >
+                                <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    {/* Pie: Botón Guardar Persistente y Restablecer */}
+                    <div style={{ display: 'flex', gap: '6px', paddingTop: '8px', borderTop: isDark ? '1px solid #334155' : '1px solid #F1F5F9' }}>
+                      <button
+                        type="button"
+                        onClick={handleSaveColumnConfig}
+                        style={{
+                          flex: 1,
+                          padding: '6px 10px',
+                          borderRadius: '6px',
+                          border: 'none',
+                          background: saveColumnFeedback ? '#10B981' : '#004D99',
+                          color: 'white',
+                          fontSize: '0.78rem',
+                          fontWeight: 700,
+                          cursor: 'pointer',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          gap: '5px',
+                          transition: 'all 0.2s ease'
+                        }}
+                      >
+                        {saveColumnFeedback ? (
+                          <>
+                            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
+                            <span>¡Guardado!</span>
+                          </>
+                        ) : (
+                          <span>Guardar configuración</span>
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const defVisible: Record<ColumnKey, boolean> = {} as any;
+                          DEFAULT_COLUMN_KEYS.forEach(k => { defVisible[k] = true; });
+                          setColumnConfig({ order: [...DEFAULT_COLUMN_KEYS], visible: defVisible });
+                          try { localStorage.removeItem(LS_COLUMNS_CONFIG); } catch(e) {}
+                        }}
+                        style={{
+                          padding: '6px 10px',
+                          borderRadius: '6px',
+                          border: isDark ? '1px solid #334155' : '1px solid #CBD5E1',
+                          background: 'transparent',
+                          color: isDark ? '#94A3B8' : '#64748B',
+                          fontSize: '0.75rem',
+                          fontWeight: 600,
+                          cursor: 'pointer'
+                        }}
+                        title="Restablecer orden"
+                      >
+                        Reset
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
+            ) : (
+              <div />
             )}
+
+            {/* 3. Back to Prospecc button (SVG only) */}
+            <button
+              type="button"
+              className="admin-action-btn-3x2"
+              onClick={onClose}
+              style={{
+                background: '#004D99',
+                color: 'white',
+                border: '1.5px solid #60A5FA',
+                boxShadow: '0 2px 5px rgba(37,99,235,0.25)'
+              }}
+              title="Volver al formulario"
+            >
+              <Icons.ArrowLeft />
+            </button>
           </div>
-        )}
-      </div>
-      )}
+
+          {/* Fila 2 (solo en Spreadsheet/Kanban): Buscador a la izquierda + 3 botones inferiores del bloque 3x2 a la derecha */}
+          {viewMode !== 'campaigns' && viewMode !== 'calendar' && (
+            <>
+              {/* Fila 2, Izquierda: Search Input + Active Filters */}
+              <div style={{ display: 'flex', gap: '6px', alignItems: 'center', minWidth: 0 }}>
+                <div style={{ position: 'relative', flex: 1, minWidth: 0 }}>
+                  <div style={{ position: 'absolute', left: '10px', top: '50%', transform: 'translateY(-50%)', color: '#94A3B8', display: 'flex', pointerEvents: 'none' }}>
+                    <Icons.Search />
+                  </div>
+                  <input
+                    type="text"
+                    value={searchTerm}
+                    onChange={(e) => setSearchTerm(e.target.value)}
+                    placeholder={`Buscar en ${activeTab === '__ALL__' ? 'todas' : activeTab}...`}
+                    style={{
+                      width: '100%',
+                      height: '34px',
+                      boxSizing: 'border-box',
+                      padding: '4px 10px 4px 32px',
+                      borderRadius: '8px',
+                      border: isDark ? '1px solid #334155' : '1px solid #CBD5E1',
+                      background: isDark ? '#1E293B' : '#FFFFFF',
+                      color: isDark ? '#F8FAFC' : '#1E293B',
+                      outline: 'none',
+                      fontSize: '0.82rem'
+                    }}
+                  />
+                </div>
+
+                {/* Active Column Filters Indicator & Reset */}
+                {Object.keys(columnFilters).length > 0 && (
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '4px', flexShrink: 0 }}>
+                    <span style={{ fontSize: '0.75rem', color: isDark ? '#60A5FA' : '#004D99', fontWeight: 700, display: 'flex', alignItems: 'center', gap: '2px' }}>
+                      <Icons.Filter />
+                      <span>{Object.keys(columnFilters).length}</span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setColumnFilters({})}
+                      style={{
+                        background: leadCategoryView === 'reclutas' ? '#065F46' : '#0F172A',
+                        border: leadCategoryView === 'reclutas' ? '1.5px solid #34D399' : '1.5px solid #475569',
+                        color: '#FFFFFF',
+                        borderRadius: '8px',
+                        height: '34px',
+                        padding: '0 8px',
+                        cursor: 'pointer',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        transition: 'all 0.2s ease'
+                      }}
+                      title="Limpiar filtros"
+                      aria-label="Limpiar filtros"
+                    >
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                        <path d="M18 6 6 18"/><path d="m6 6 12 12"/>
+                      </svg>
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {/* Fila 2, Derecha: Bloque inferior 3x2 -> [Contactos], [Acciones masivas], [Agregar contactos] */}
+              <div className="admin-action-cluster-row">
+                {/* 1. Toggle Filtro: Solo No Agendados (debajo de +) */}
+                <button
+                  type="button"
+                  className="admin-action-btn-3x2"
+                  onClick={() => setOnlyUnsavedContacts(!onlyUnsavedContacts)}
+                  style={{
+                    border: onlyUnsavedContacts 
+                      ? '1.5px solid #FBBF24' 
+                      : (isDark ? '1.5px solid #3B82F6' : '1.5px solid #94A3B8'),
+                    background: onlyUnsavedContacts 
+                      ? (isDark ? 'rgba(245, 158, 11, 0.25)' : '#FEF3C7') 
+                      : (isDark ? '#FFFFFF' : '#FFFFFF'),
+                    color: onlyUnsavedContacts 
+                      ? (isDark ? '#FBBF24' : '#B45309') 
+                      : (isDark ? '#004D99' : '#F59E0B'),
+                    boxShadow: '0 1px 2px rgba(0,0,0,0.05)'
+                  }}
+                  title={onlyUnsavedContacts ? 'Ver todos' : 'Solo no agendados'}
+                  aria-label={onlyUnsavedContacts ? 'No Agendados' : 'Solo No Agendados'}
+                >
+                  <Icons.ContactUnsaved />
+                </button>
+
+                {/* 2. Botón de Acciones Masivas (debajo de Columnas y orden) */}
+                <button
+                  type="button"
+                  className="admin-action-btn-3x2"
+                  onClick={() => setIsBatchModalOpen(true)}
+                  style={{
+                    position: 'relative',
+                    background: selectedLeadIds.length > 0
+                      ? '#059669'
+                      : (isDark ? '#FFFFFF' : '#0F172A'),
+                    color: selectedLeadIds.length > 0
+                      ? '#FFFFFF'
+                      : (isDark ? '#004D99' : '#FFFFFF'),
+                    border: selectedLeadIds.length > 0
+                      ? '1.5px solid #6EE7B7'
+                      : (isDark ? '1.5px solid #3B82F6' : '1.5px solid #475569'),
+                    boxShadow: selectedLeadIds.length > 0 ? '0 1px 4px rgba(16,185,129,0.25)' : 'none'
+                  }}
+                  title="Acciones masivas"
+                  aria-label="Acciones masivas"
+                >
+                  {/* 3 Isometric Cubes SVG Icon */}
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M12 2L19.5 6.33V15L12 19.33L4.5 15V6.33L12 2Z" />
+                    <path d="M12 2V10.66M12 10.66L4.5 6.33M12 10.66L19.5 6.33" />
+                    <path d="M12 10.66V19.33" />
+                    <path d="M4.5 6.33L12 10.66" />
+                  </svg>
+                  {selectedLeadIds.length > 0 && (
+                    <span
+                      style={{
+                        position: 'absolute',
+                        top: '-6px',
+                        right: '-6px',
+                        background: '#FFFFFF',
+                        color: '#059669',
+                        border: '1.5px solid #059669',
+                        borderRadius: '10px',
+                        padding: '0 4px',
+                        fontSize: '0.62rem',
+                        lineHeight: '14px',
+                        fontWeight: 800
+                      }}
+                    >
+                      {selectedLeadIds.length}
+                    </span>
+                  )}
+                </button>
+
+                {/* 3. Botón Importar Contactos (debajo de Retroceso) */}
+                <button
+                  type="button"
+                  className="admin-action-btn-3x2"
+                  onClick={() => setIsImportModalOpen(true)}
+                  style={{
+                    background: isDark ? '#FFFFFF' : '#0F172A',
+                    color: isDark ? '#004D99' : '#FFFFFF',
+                    border: isDark ? '1.5px solid #3B82F6' : '1.5px solid #475569'
+                  }}
+                  title="Importar contactos"
+                  aria-label="Importar contactos"
+                >
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
+                    <circle cx="8.5" cy="7" r="4" />
+                    <line x1="20" y1="8" x2="20" y2="14" />
+                    <line x1="23" y1="11" x2="17" y2="11" />
+                  </svg>
+                </button>
+              </div>
+            </>
+          )}
+        </div>
       </div>
 
       {/* ── Middle Scrollable Content Area ─────────────────────────────────── */}
@@ -3159,7 +3319,7 @@ export const VitalityAdmin: React.FC<Props> = ({ leads, onClose, onUpdateLead, o
             {(() => {
               const renderHeaderCell = (colKey: ColumnKey) => {
                 const col = COLUMNS.find(c => c.key === colKey) || { key: colKey, label: colKey, shortLabel: colKey };
-                const isFilterable = colKey === 'gestCall' || colKey === 'distrito' || colKey === 'estadoCrm';
+                const isFilterable = colKey === 'gestCall' || colKey === 'distrito' || colKey === 'estadoCrm' || colKey === 'timestamp';
                 const hasActiveFilter = !!columnFilters[colKey];
                 const isFilterOpen = activeFilterCol === colKey;
 
@@ -3177,6 +3337,13 @@ export const VitalityAdmin: React.FC<Props> = ({ leads, onClose, onUpdateLead, o
                     if (val === '__BLANK__') return <em style={{ color: '#94A3B8' }}>(Sin registrar)</em>;
                     const opt = CALL_STATUS_OPTIONS.find(o => o.code === val);
                     return opt ? `${opt.code} - ${opt.label}` : val;
+                  };
+                } else if (colKey === 'timestamp') {
+                  uniqueVals = uniqueFechas;
+                  initialSelected = columnFilters['timestamp'] || uniqueFechas;
+                  renderLabel = (val: string) => {
+                    if (val === '__BLANK__') return <em style={{ color: '#94A3B8' }}>(Sin fecha)</em>;
+                    return val;
                   };
                 } else if (colKey === 'estadoCrm') {
                   uniqueVals = uniqueEstadosCrm;
@@ -3243,7 +3410,7 @@ export const VitalityAdmin: React.FC<Props> = ({ leads, onClose, onUpdateLead, o
                     {/* Popover de Filtro */}
                     {isFilterable && isFilterOpen && (
                       <ColumnFilterPopover
-                        columnKey={col.key as 'gestCall' | 'distrito' | 'estadoCrm'}
+                        columnKey={col.key as 'gestCall' | 'distrito' | 'estadoCrm' | 'timestamp'}
                         columnLabel={col.label}
                         uniqueValues={uniqueVals}
                         selectedValues={initialSelected}
@@ -3480,12 +3647,62 @@ export const VitalityAdmin: React.FC<Props> = ({ leads, onClose, onUpdateLead, o
                       </td>
                     );
 
-                  case 'timestamp':
+                  case 'assignedRep': {
+                    const currentRep = (getLeadField(lead, 'assignedRep' as any) || (lead as any).salesRep || '').trim();
+                    const repOptions = ['Jangel', 'Ricfel', 'Sami', 'Marce', 'Faviana', 'Matías'];
                     return (
-                      <td key={colKey} style={{ whiteSpace: 'nowrap', fontSize: '0.78rem', color: isDark ? '#94A3B8' : '#64748B' }}>
-                        {lead.timestamp}
+                      <td key={colKey} style={{ whiteSpace: 'nowrap' }}>
+                        <select
+                          value={currentRep}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            updateCloudLeadField(lead.id, 'assignedRep' as any, val);
+                            updateCloudLeadField(lead.id, 'salesRep' as any, val);
+                            setLocalEdits(prev => ({
+                              ...prev,
+                              [lead.id]: { ...(prev[lead.id] || {}), assignedRep: val, salesRep: val } as any
+                            }));
+                            onUpdateLead({ ...lead, assignedRep: val, salesRep: val } as any);
+                          }}
+                          style={{
+                            padding: '4px 6px',
+                            borderRadius: '6px',
+                            border: isDark ? '1px solid #334155' : '1px solid #CBD5E1',
+                            background: isDark ? '#1E293B' : '#F8FAFC',
+                            color: isDark ? '#F1F5F9' : '#0F172A',
+                            fontSize: '0.78rem',
+                            fontWeight: 600,
+                            cursor: 'pointer'
+                          }}
+                        >
+                          <option value="">Sin asignar</option>
+                          {repOptions.map(r => (
+                            <option key={r} value={r}>{r}</option>
+                          ))}
+                        </select>
                       </td>
                     );
+                  }
+
+                  case 'timestamp': {
+                    const ts: any = lead.timestamp;
+                    const formattedTs = !ts
+                      ? ''
+                      : typeof ts === 'string'
+                        ? ts
+                        : typeof ts.toDate === 'function'
+                          ? formatShortDate(ts.toDate())
+                          : ts instanceof Date
+                            ? formatShortDate(ts)
+                            : typeof ts.seconds === 'number'
+                              ? formatShortDate(new Date(ts.seconds * 1000))
+                              : String(ts);
+                    return (
+                      <td key={colKey} style={{ whiteSpace: 'nowrap', fontSize: '0.78rem', color: isDark ? '#94A3B8' : '#64748B' }}>
+                        {formattedTs}
+                      </td>
+                    );
+                  }
 
                   case 'edadHijos':
                     return (
@@ -4432,8 +4649,9 @@ export const VitalityAdmin: React.FC<Props> = ({ leads, onClose, onUpdateLead, o
       onClose={() => setIsBatchModalOpen(false)}
       selectedLeadIds={selectedLeadIds}
       leads={leads}
-      sheetTabs={sheetTabs}
-      availableTabs={sheetTabs}
+      sheetTabs={sheetTabs.filter((t) => t !== 'simul' || userProfile?.role === 'ultra_admin' || currentUser?.email === 'mipropiadinastia@gmail.com')}
+      availableTabs={sheetTabs.filter((t) => t !== 'simul' || userProfile?.role === 'ultra_admin' || currentUser?.email === 'mipropiadinastia@gmail.com')}
+      recTabs={allRecTabs}
       isDark={isDark}
       onBatchUpdateStatus={async (newStatus) => {
         const updates = selectedLeadIds.map(id => ({ id, changes: { estadoCrm: newStatus } }));
@@ -4458,9 +4676,15 @@ export const VitalityAdmin: React.FC<Props> = ({ leads, onClose, onUpdateLead, o
         });
       }}
       onBatchCreateTabAndMove={async (newTabName) => {
-        await addCloudTab(newTabName);
-        if (!sheetTabs.includes(newTabName)) {
-          setSheetTabs(prev => [...prev, newTabName]);
+        if (leadCategoryView === 'reclutas') {
+          const nextRecTabs = Array.from(new Set([...recCustomTabs, newTabName]));
+          setRecCustomTabs(nextRecTabs);
+          try { localStorage.setItem(LS_REC_CUSTOM_TABS, JSON.stringify(nextRecTabs)); } catch {}
+        } else {
+          await addCloudTab(newTabName);
+          if (!sheetTabs.includes(newTabName)) {
+            setSheetTabs(prev => [...prev, newTabName]);
+          }
         }
         const updates = selectedLeadIds.map(id => ({ id, changes: { sheetTab: newTabName } }));
         await batchUpdateCloudLeads(updates);
@@ -4473,25 +4697,402 @@ export const VitalityAdmin: React.FC<Props> = ({ leads, onClose, onUpdateLead, o
         });
         setActiveTab(newTabName);
       }}
+      onBatchChangeView={async (targetView, targetTab) => {
+        const newTipo = targetView === 'reclutas' ? 'rec' : 'cliente';
+        const updates = selectedLeadIds.map(id => ({ id, changes: { tipoLead: newTipo, sheetTab: targetTab } }));
+        await batchUpdateCloudLeads(updates);
+        selectedLeadIds.forEach(id => {
+          const target = leads.find(l => l.id === id);
+          if (target) {
+            onUpdateLead({ ...target, tipoLead: newTipo, sheetTab: targetTab });
+          }
+        });
+        setLocalEdits(prev => {
+          const next = { ...prev };
+          selectedLeadIds.forEach(id => {
+            next[id] = { ...(next[id] || {}), tipoLead: newTipo, sheetTab: targetTab };
+          });
+          return next;
+        });
+      }}
+      onBatchDeleteLeads={async () => {
+        await Promise.all(selectedLeadIds.map((id) => deleteCloudLead(id)));
+        selectedLeadIds.forEach((id) => onDeleteLead(id));
+        setSelectedLeadIds([]);
+      }}
       onClearSelection={() => setSelectedLeadIds([])}
     />
+
+    {/* Modal Agregar Lead Manualmente */}
+    {isAddLeadModalOpen && (
+      <div
+        style={{
+          position: 'fixed',
+          inset: 0,
+          zIndex: 10000,
+          backgroundColor: 'rgba(15, 23, 42, 0.65)',
+          backdropFilter: 'blur(8px)',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          padding: '16px'
+        }}
+        onClick={() => setIsAddLeadModalOpen(false)}
+      >
+        <div
+          style={{
+            width: '100%',
+            maxWidth: '420px',
+            backgroundColor: isDark ? '#0F172A' : '#FFFFFF',
+            borderRadius: '16px',
+            border: isDark ? '1px solid #334155' : '1px solid #CBD5E1',
+            boxShadow: '0 20px 50px rgba(0, 0, 0, 0.35)',
+            padding: '18px',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '12px'
+          }}
+          onClick={(e) => e.stopPropagation()}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+            <h3 style={{ margin: 0, fontSize: '1rem', fontWeight: 800, color: isDark ? '#FFFFFF' : '#0F172A' }}>
+              Agregar Lead
+            </h3>
+            <button
+              type="button"
+              onClick={() => setIsAddLeadModalOpen(false)}
+              style={{
+                border: 'none',
+                background: isDark ? '#334155' : '#E2E8F0',
+                color: isDark ? '#CBD5E1' : '#475569',
+                width: '28px',
+                height: '28px',
+                borderRadius: '8px',
+                cursor: 'pointer',
+                fontWeight: 700
+              }}
+              title="Cerrar"
+            >
+              ✕
+            </button>
+          </div>
+
+          <input
+            type="text"
+            placeholder="Nombre completo *"
+            value={newLeadNombre}
+            onChange={(e) => setNewLeadNombre(e.target.value)}
+            style={{
+              padding: '10px 12px',
+              borderRadius: '10px',
+              border: isDark ? '1.5px solid #334155' : '1.5px solid #CBD5E1',
+              background: isDark ? '#1E293B' : '#F8FAFC',
+              color: isDark ? '#F1F5F9' : '#0F172A',
+              fontSize: '0.88rem',
+              outline: 'none'
+            }}
+          />
+          <input
+            type="tel"
+            placeholder="Celular / WhatsApp *"
+            value={newLeadCelular}
+            onChange={(e) => setNewLeadCelular(e.target.value)}
+            style={{
+              padding: '10px 12px',
+              borderRadius: '10px',
+              border: isDark ? '1.5px solid #334155' : '1.5px solid #CBD5E1',
+              background: isDark ? '#1E293B' : '#F8FAFC',
+              color: isDark ? '#F1F5F9' : '#0F172A',
+              fontSize: '0.88rem',
+              outline: 'none'
+            }}
+          />
+          <input
+            type="text"
+            placeholder="Distrito"
+            value={newLeadDistrito}
+            onChange={(e) => setNewLeadDistrito(e.target.value)}
+            style={{
+              padding: '10px 12px',
+              borderRadius: '10px',
+              border: isDark ? '1.5px solid #334155' : '1.5px solid #CBD5E1',
+              background: isDark ? '#1E293B' : '#F8FAFC',
+              color: isDark ? '#F1F5F9' : '#0F172A',
+              fontSize: '0.88rem',
+              outline: 'none'
+            }}
+          />
+          <textarea
+            placeholder="Observaciones"
+            rows={2}
+            value={newLeadObs}
+            onChange={(e) => setNewLeadObs(e.target.value)}
+            style={{
+              padding: '10px 12px',
+              borderRadius: '10px',
+              border: isDark ? '1.5px solid #334155' : '1.5px solid #CBD5E1',
+              background: isDark ? '#1E293B' : '#F8FAFC',
+              color: isDark ? '#F1F5F9' : '#0F172A',
+              fontSize: '0.88rem',
+              outline: 'none',
+              resize: 'vertical'
+            }}
+          />
+
+          {/* Tipo de Lead: Cliente Comercial vs Recluta */}
+          <div style={{ display: 'flex', gap: '6px', background: isDark ? '#1E293B' : '#F1F5F9', padding: '4px', borderRadius: '10px', border: isDark ? '1px solid #334155' : '1px solid #CBD5E1' }}>
+            <button
+              type="button"
+              onClick={() => {
+                setNewLeadTipo('cliente');
+                if (newLeadTabMode === 'existing') {
+                  setNewLeadTargetTab(sheetTabs[0] || 'Prospecc');
+                }
+              }}
+              style={{
+                flex: 1,
+                padding: '7px 8px',
+                borderRadius: '7px',
+                border: newLeadTipo === 'cliente' ? '1.5px solid #60A5FA' : '1.5px solid transparent',
+                fontSize: '0.78rem',
+                fontWeight: 700,
+                cursor: 'pointer',
+                background: newLeadTipo === 'cliente' ? '#004D99' : 'transparent',
+                color: newLeadTipo === 'cliente' ? '#FFFFFF' : (isDark ? '#94A3B8' : '#64748B'),
+                transition: 'all 0.15s ease'
+              }}
+            >
+              👥 Cliente
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setNewLeadTipo('rec');
+                if (newLeadTabMode === 'existing') {
+                  setNewLeadTargetTab(DEFAULT_REC_TABS[0]);
+                }
+              }}
+              style={{
+                flex: 1,
+                padding: '7px 8px',
+                borderRadius: '7px',
+                border: newLeadTipo === 'rec' ? '1.5px solid #34D399' : '1.5px solid transparent',
+                fontSize: '0.78rem',
+                fontWeight: 700,
+                cursor: 'pointer',
+                background: newLeadTipo === 'rec' ? '#065F46' : 'transparent',
+                color: newLeadTipo === 'rec' ? '#FFFFFF' : (isDark ? '#94A3B8' : '#64748B'),
+                transition: 'all 0.15s ease'
+              }}
+            >
+              🎯 Recluta
+            </button>
+          </div>
+
+          {/* Elegir o crear pestaña */}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+            <div style={{ display: 'flex', gap: '4px', background: isDark ? '#1E293B' : '#F1F5F9', padding: '3px', borderRadius: '8px' }}>
+              <button
+                type="button"
+                onClick={() => setNewLeadTabMode('existing')}
+                style={{
+                  flex: 1,
+                  padding: '6px',
+                  borderRadius: '6px',
+                  border: 'none',
+                  fontSize: '0.76rem',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                  background: newLeadTabMode === 'existing' ? (isDark ? '#0F172A' : '#FFFFFF') : 'transparent',
+                  color: newLeadTabMode === 'existing' ? (isDark ? '#60A5FA' : '#004D99') : (isDark ? '#94A3B8' : '#64748B')
+                }}
+              >
+                Elegir pestaña
+              </button>
+              <button
+                type="button"
+                onClick={() => setNewLeadTabMode('new')}
+                style={{
+                  flex: 1,
+                  padding: '6px',
+                  borderRadius: '6px',
+                  border: 'none',
+                  fontSize: '0.76rem',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                  background: newLeadTabMode === 'new' ? (isDark ? '#0F172A' : '#FFFFFF') : 'transparent',
+                  color: newLeadTabMode === 'new' ? (isDark ? '#60A5FA' : '#004D99') : (isDark ? '#94A3B8' : '#64748B')
+                }}
+              >
+                Crear pestaña
+              </button>
+            </div>
+
+            {newLeadTabMode === 'existing' ? (
+              <select
+                value={newLeadTargetTab}
+                onChange={(e) => setNewLeadTargetTab(e.target.value)}
+                style={{
+                  width: '100%',
+                  padding: '10px 12px',
+                  borderRadius: '10px',
+                  border: isDark ? '1.5px solid #334155' : '1.5px solid #CBD5E1',
+                  background: isDark ? '#1E293B' : '#F8FAFC',
+                  color: isDark ? '#F1F5F9' : '#0F172A',
+                  fontSize: '0.88rem',
+                  outline: 'none',
+                  fontWeight: 600
+                }}
+              >
+                {(newLeadTipo === 'rec'
+                  ? allRecTabs
+                  : sheetTabs.filter((t) => t !== 'simul' || userProfile?.role === 'ultra_admin' || currentUser?.email === 'mipropiadinastia@gmail.com')
+                ).map((t) => (
+                  <option key={t} value={t}>{t}</option>
+                ))}
+              </select>
+            ) : (
+              <input
+                type="text"
+                placeholder="Nombre de la nueva pestaña *"
+                value={newLeadCustomTab}
+                onChange={(e) => setNewLeadCustomTab(e.target.value)}
+                style={{
+                  padding: '10px 12px',
+                  borderRadius: '10px',
+                  border: isDark ? '1.5px solid #334155' : '1.5px solid #CBD5E1',
+                  background: isDark ? '#1E293B' : '#F8FAFC',
+                  color: isDark ? '#F1F5F9' : '#0F172A',
+                  fontSize: '0.88rem',
+                  outline: 'none'
+                }}
+              />
+            )}
+          </div>
+
+          <button
+            type="button"
+            disabled={isSavingNewLead || !newLeadNombre.trim() || !newLeadCelular.trim() || (newLeadTabMode === 'new' && !newLeadCustomTab.trim())}
+            onClick={async () => {
+              setIsSavingNewLead(true);
+              try {
+                let targetTab = newLeadTargetTab;
+                if (newLeadTabMode === 'new') {
+                  targetTab = newLeadCustomTab.trim();
+                  if (newLeadTipo === 'cliente') {
+                    await addCloudTab(targetTab);
+                    if (!sheetTabs.includes(targetTab)) {
+                      setSheetTabs(prev => [...prev, targetTab]);
+                    }
+                  } else {
+                    const nextRecTabs = Array.from(new Set([...recCustomTabs, targetTab]));
+                    setRecCustomTabs(nextRecTabs);
+                    try { localStorage.setItem(LS_REC_CUSTOM_TABS, JSON.stringify(nextRecTabs)); } catch {}
+                  }
+                }
+                const newId = `lead_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+                const isUltraAdmin = Boolean(
+                  userProfile?.role === 'ultra_admin' ||
+                  currentUser?.email === 'mipropiadinastia@gmail.com'
+                );
+                const isPrivileged = userProfile?.role === 'superadmin' || isUltraAdmin;
+                const repName = !isPrivileged
+                  ? (userProfile?.assignedRepName || userProfile?.displayName || 'Jangel')
+                  : (selectedRep && selectedRep !== 'ALL'
+                      ? selectedRep
+                      : (userProfile?.assignedRepName && userProfile.assignedRepName !== 'ALL'
+                          ? userProfile.assignedRepName
+                          : (userProfile?.displayName || 'Jangel')));
+                const newLeadObj: LeadData = {
+                  id: newId,
+                  nivelPreocupacion: '',
+                  conocimientoDano: '',
+                  edadHijos: '',
+                  preguntaCondicional: '',
+                  respuestaCondicional: '',
+                  interesSolucion: '',
+                  nombreMadre: newLeadNombre.trim(),
+                  celular: newLeadCelular.trim(),
+                  distrito: newLeadDistrito.trim(),
+                  observaciones: newLeadObs.trim(),
+                  estadoCrm: 'nuevo',
+                  tipoLead: newLeadTipo,
+                  sheetTab: targetTab,
+                  assignedRep: repName,
+                  salesRep: repName,
+                  createdByUid: currentUser?.uid || '',
+                  timestamp: new Date().toISOString()
+                } as LeadData;
+                await saveCloudLead(newLeadObj);
+                onUpdateLead(newLeadObj);
+                const targetCategory = newLeadTipo === 'rec' ? 'reclutas' : 'clientes';
+                if (leadCategoryView !== targetCategory) {
+                  setLeadCategoryView(targetCategory);
+                  try { localStorage.setItem(LS_LEAD_CATEGORY_VIEW, targetCategory); } catch {}
+                }
+                setActiveTab(targetTab);
+                setNewLeadNombre('');
+                setNewLeadCelular('');
+                setNewLeadDistrito('');
+                setNewLeadObs('');
+                setNewLeadCustomTab('');
+                setIsAddLeadModalOpen(false);
+              } catch (err) {
+                console.error(err);
+                const msg = err instanceof Error ? err.message : String(err);
+                alert(`Error al guardar el lead: ${msg}`);
+              } finally {
+                setIsSavingNewLead(false);
+              }
+            }}
+            style={{
+              padding: '11px',
+              borderRadius: '10px',
+              border: 'none',
+              background: leadCategoryView === 'reclutas' ? '#065F46' : '#004D99',
+              color: '#FFFFFF',
+              fontWeight: 700,
+              fontSize: '0.88rem',
+              cursor: 'pointer'
+            }}
+          >
+            {isSavingNewLead ? 'Guardando...' : 'Guardar Lead'}
+          </button>
+        </div>
+      </div>
+    )}
 
     {/* Modal de Importación de Contactos (Google, Móvil, vCard / iOS) */}
     <ImportContactsModal
       isOpen={isImportModalOpen}
       onClose={() => setIsImportModalOpen(false)}
       currentTab={activeTab === '__ALL__' ? 'Expo M (JA)' : activeTab}
-      sheetTabs={sheetTabs}
-      availableTabs={sheetTabs}
+      sheetTabs={sheetTabs.filter((t) => t !== 'simul' || userProfile?.role === 'ultra_admin' || currentUser?.email === 'mipropiadinastia@gmail.com')}
+      availableTabs={sheetTabs.filter((t) => t !== 'simul' || userProfile?.role === 'ultra_admin' || currentUser?.email === 'mipropiadinastia@gmail.com')}
+      recTabs={allRecTabs}
       isDark={isDark}
       onImportLeads={async (newLeads) => {
         const targetTab = activeTab === '__ALL__' ? 'Expo M (JA)' : activeTab;
+        const isUltraAdmin = Boolean(
+          userProfile?.role === 'ultra_admin' ||
+          currentUser?.email === 'mipropiadinastia@gmail.com'
+        );
+        const isPrivileged = userProfile?.role === 'superadmin' || isUltraAdmin;
+        const importRepName = !isPrivileged
+          ? (userProfile?.assignedRepName || userProfile?.displayName || 'Jangel')
+          : (selectedRep && selectedRep !== 'ALL'
+              ? selectedRep
+              : (userProfile?.assignedRepName && userProfile.assignedRepName !== 'ALL'
+                  ? userProfile.assignedRepName
+                  : (userProfile?.displayName || 'Jangel')));
         const leadsToSave: LeadData[] = newLeads.map(l => ({
           ...l,
           sheetTab: targetTab,
           tipoLead: 'cli',
-          assignedRep: userProfile?.assignedRepName || 'Jangel'
-        }));
+          assignedRep: importRepName,
+          salesRep: importRepName,
+          createdByUid: currentUser?.uid || ''
+        } as LeadData));
         await batchCreateCloudLeads(leadsToSave);
         leadsToSave.forEach(l => {
           onUpdateLead(l);

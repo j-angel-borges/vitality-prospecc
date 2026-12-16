@@ -4,7 +4,7 @@
  *
  * Responsabilidades:
  * 1. Sincronizar la cola `whatsapp_outbox` y `whatsapp_campaigns` desde Firestore (vitality-prospecc)
- *    o recibir órdenes directas desde Vitality Prospecc (`Vitality Prospecc-app.web.app`, `quarz-group.web.app`, `hub.quarz.online`) y Vitality CRM.
+ *    o recibir órdenes directas desde Vitality Prospecc (`vitality-prospecc.web.app`) y Vitality CRM.
  * 2. Despachar el PRIMER mensaje de una campaña nueva o envío individual de inmediato (2 seg),
  *    y aplicar el Jitter Anti-Baneo (45s a 110s) a partir del 2do contacto en adelante.
  * 3. Sincronizar la Agenda de Contactos / Chats de WhatsApp Web (`waContacts`) extraída por `content.js`
@@ -36,6 +36,39 @@ function isDirectOrManualItem(item) {
 }
 const ALARM_POLL_OUTBOX = 'vitality_ticktool_poll_outbox';
 const ALARM_NEXT_DISPATCH = 'vitality_ticktool_next_dispatch';
+
+// ─── Blindaje de Cuenta Telefónica Oficial de Vitality (+51 942 575 253) ───────
+const VITALITY_OFFICIAL_NUMBER_9DIGITS = '942575253';
+const VITALITY_OFFICIAL_NUMBER_FULL = '51942575253';
+const VITALITY_OFFICIAL_NUMBER_DISPLAY = '+51 942 575 253';
+
+function isVitalityOfficialNumber(phone) {
+  if (!phone) return false;
+  const clean = String(phone).replace(/\D/g, '');
+  return (
+    clean === VITALITY_OFFICIAL_NUMBER_9DIGITS ||
+    clean === VITALITY_OFFICIAL_NUMBER_FULL ||
+    clean.endsWith(VITALITY_OFFICIAL_NUMBER_9DIGITS)
+  );
+}
+
+async function broadcastToVitalityHubTabs(payload) {
+  try {
+    const tabs = await chrome.tabs.query({
+      url: [
+        'https://vitality-prospecc.web.app/*',
+        'https://vitality-prospecc.firebaseapp.com/*',
+        'http://localhost:*/*'
+      ]
+    });
+    for (const t of tabs) {
+      if (t.id) {
+        chrome.tabs.sendMessage(t.id, payload).catch(() => {});
+      }
+    }
+  } catch (_) {}
+}
+
 
 // ─── PARADA DE EMERGENCIA Y PURGA INMEDIATA DE COLA LOCAL ──────────────────
 try {
@@ -536,8 +569,34 @@ async function processNextOutboxItem(forceAnyPending = false) {
       return { ok: false, reason: 'INVALID_ITEM' };
     }
 
+    // ── BLINDAJE PRE-ENVÍO: Validar cuenta oficial Vitality (+51 942 575 253) ──
     const { connected, tab } = await checkWhatsAppWebConnection();
     let targetTab = tab;
+
+    if (connected && targetTab) {
+      try {
+        const idCheck = await chrome.tabs.sendMessage(targetTab.id, {
+          type: 'TICKTOOL_CHECK_ACCOUNT_IDENTITY'
+        });
+        if (idCheck && idCheck.accountVerification) {
+          const auth = idCheck.accountVerification;
+          await chrome.storage.local.set({ accountVerification: auth });
+          if (!auth.isAuthorized && auth.reason === 'UNAUTHORIZED_ACCOUNT') {
+            console.error('[TickTool SW] BLOQUEO PRE-ENVÍO: Sesión incorrecta de WhatsApp:', auth.connectedNumber);
+            await chrome.storage.local.set({ isPaused: true });
+            broadcastToVitalityHubTabs({
+              type: 'VITALITY_ACCOUNT_SECURITY_ALERT',
+              connectedNumber: auth.connectedNumber,
+              reason: 'UNAUTHORIZED_ACCOUNT',
+              message: auth.message
+            });
+            await scheduleNextDispatchIfIdle(false);
+            return { ok: false, reason: 'UNAUTHORIZED_ACCOUNT', connectedNumber: auth.connectedNumber };
+          }
+        }
+      } catch (err) {}
+    }
+
 
     const inFlightPayload = {
       outboxId: nextItem.id,

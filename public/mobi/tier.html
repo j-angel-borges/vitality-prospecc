@@ -1,0 +1,279 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Mobi Tier — Clasificador Visual de Variaciones</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, sans-serif;
+      background: #0F172A;
+      color: #F8FAFC;
+      padding: 16px;
+    }
+    h1 { margin: 0 0 6px; font-size: 1.25rem; }
+    .sub { color: #94A3B8; font-size: 0.85rem; margin-bottom: 16px; }
+    .ref-bar {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(110px, 1fr));
+      gap: 8px;
+      background: #1E293B;
+      padding: 12px;
+      border-radius: 12px;
+      border: 1px solid #334155;
+      margin-bottom: 16px;
+      position: sticky;
+      top: 8px;
+      z-index: 50;
+    }
+    .drop-zone {
+      background: #0F172A;
+      border: 2px dashed #475569;
+      border-radius: 10px;
+      padding: 6px;
+      text-align: center;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    .drop-zone.drag-over {
+      border-color: #38BDF8;
+      background: rgba(56, 189, 248, 0.15);
+      transform: scale(1.03);
+    }
+    .drop-zone img {
+      width: 100%;
+      height: 54px;
+      object-fit: contain;
+      border-radius: 6px;
+      background: #FFFFFF;
+      margin-bottom: 4px;
+    }
+    .drop-zone .code {
+      font-weight: 800;
+      font-size: 0.78rem;
+      color: #38BDF8;
+    }
+    .drop-zone .label {
+      font-size: 0.68rem;
+      color: #CBD5E1;
+    }
+    .actions-bar {
+      display: flex;
+      gap: 10px;
+      flex-wrap: wrap;
+      align-items: center;
+      margin-bottom: 16px;
+    }
+    .btn {
+      background: #004D99;
+      color: #FFFFFF;
+      border: none;
+      padding: 10px 16px;
+      border-radius: 8px;
+      font-weight: 700;
+      font-size: 0.85rem;
+      cursor: pointer;
+    }
+    .btn.green { background: #059669; }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+      gap: 14px;
+    }
+    .card {
+      background: #1E293B;
+      border: 1px solid #334155;
+      border-radius: 12px;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+    .card img {
+      width: 100%;
+      height: 190px;
+      object-fit: cover;
+      cursor: grab;
+    }
+    .card-body {
+      padding: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .orig {
+      font-size: 0.7rem;
+      color: #94A3B8;
+      word-break: break-all;
+    }
+    .target {
+      font-size: 0.85rem;
+      font-weight: 800;
+      color: #34D399;
+    }
+    .pills {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px;
+    }
+    .pill {
+      font-size: 0.7rem;
+      padding: 3px 7px;
+      border-radius: 6px;
+      border: 1px solid #475569;
+      background: #0F172A;
+      color: #CBD5E1;
+      cursor: pointer;
+      font-weight: 700;
+    }
+    .pill.active {
+      background: #2563EB;
+      border-color: #60A5FA;
+      color: #FFFFFF;
+    }
+  </style>
+</head>
+<body>
+  <h1>Mobi Tier — Clasificador Visual</h1>
+  <div class="sub">Arrastra cualquier imagen hacia un recuadro de referencia arriba (o haz clic en sus botones) para asignarle su código exacto.</div>
+
+  <div class="ref-bar" id="refBar"></div>
+
+  <div class="actions-bar">
+    <button class="btn green" onclick="copyMapping()">Copiar JSON de Mapeo</button>
+    <button class="btn" onclick="downloadMapping()">Descargar JSON</button>
+    <span id="statusMsg" style="font-size: 0.82rem; color: #34D399; font-weight: 700;"></span>
+  </div>
+
+  <div class="grid" id="cardsGrid"></div>
+
+  <script>
+    const REFS = [
+      { field: 'depa', code: 'depa2', label: 'Depa 2', img: '/mobi/assets/spaces/depa vacio (2).jpg' },
+      { field: 'depa', code: 'depa4', label: 'Depa 4', img: '/mobi/assets/spaces/depa vacio (4).jpg' },
+      { field: 'mesa', code: 'M1', label: 'Mesa Nogal', img: '/mobi/assets/furniture/mesa-1.jpg' },
+      { field: 'mesa', code: 'M2', label: 'Mesa Moderna', img: '/mobi/assets/furniture/mesa-2.png' },
+      { field: 'silla', code: 'S1', label: 'Silla Nogal', img: '/mobi/assets/furniture/silla-1.jpg' },
+      { field: 'silla', code: 'S2', label: 'Silla Roble Crema', img: '/mobi/assets/furniture/silla-2.jpg' },
+      { field: 'sofa', code: 'F1', label: 'Sofá Gris Lino', img: '/mobi/assets/furniture/sofa-1.jpg' },
+      { field: 'sofa', code: 'F2', label: 'Sofá Beige Cloud', img: '/mobi/assets/furniture/sofa-2.jpg' },
+      { field: 'cuadro', code: 'C1', label: 'Cuadro Línea', img: '/mobi/assets/furniture/cuadro-1.jpg' },
+      { field: 'cuadro', code: 'C2', label: 'Cuadro Círculo', img: '/mobi/assets/furniture/cuadro-2.jpg' },
+      { field: 'cuadro', code: 'Cnone', label: 'Sin Cuadro', img: '/mobi/assets/spaces/depa vacio (2).jpg' }
+    ];
+
+    const FILES = [
+      'depa2_M1_S1_F1_Cnone.jpeg',
+      'depa2_M1_S1_F2_Cnone.jpeg',
+      'depa2_M1_S2_F1_Cnone.jpeg',
+      'depa2_M1_S2_F2_Cnone.jpeg',
+      'depa2_M2_S1_F1_Cnone.jpeg',
+      'depa2_M2_S1_F2_Cnone.jpeg',
+      'depa2_M2_S2_F1_Cnone.jpeg',
+      'depa2_M2_S2_F2_Cnone.jpeg',
+      'depa4_M1_S1_F1_C1.jpeg',
+      'depa4_M1_S1_F1_C2.jpeg',
+      'depa4_M1_S1_F2_C1.jpeg',
+      'depa4_M1_S1_F2_C2.jpeg',
+      'depa4_M1_S2_F1_C1.jpeg',
+      'depa4_M1_S2_F1_C2.jpeg',
+      'depa4_M1_S2_F2_C1.jpeg',
+      'depa4_M1_S2_F2_C2.jpeg',
+      'depa4_M2_S1_F1_C1.jpeg',
+      'depa4_M2_S1_F1_C2.jpeg',
+      'depa4_M2_S1_F2_C1.jpeg',
+      'depa4_M2_S1_F2_C2.jpeg',
+      'depa4_M2_S2_F1_C1.jpeg',
+      'depa4_M2_S2_F1_C2.jpeg',
+      'depa4_M2_S2_F2_C1.jpeg',
+      'depa4_M2_S2_F2_C2.jpeg'
+    ];
+
+    const items = FILES.map((file) => {
+      const [depa, mesa, silla, sofa, cuadroWithExt] = file.split('_');
+      const cuadro = cuadroWithExt.replace('.jpeg', '');
+      return { file, depa, mesa, silla, sofa, cuadro };
+    });
+
+    let draggedIndex = null;
+
+    function renderRefs() {
+      const bar = document.getElementById('refBar');
+      bar.innerHTML = '';
+      REFS.forEach((r) => {
+        const div = document.createElement('div');
+        div.className = 'drop-zone';
+        div.innerHTML = `<img src="${r.img}" alt="${r.code}" /><div class="code">${r.code}</div><div class="label">${r.label}</div>`;
+        div.ondragover = (e) => { e.preventDefault(); div.classList.add('drag-over'); };
+        div.ondragleave = () => div.classList.remove('drag-over');
+        div.ondrop = (e) => {
+          e.preventDefault();
+          div.classList.remove('drag-over');
+          if (draggedIndex !== null) {
+            items[draggedIndex][r.field] = r.code;
+            if (r.field === 'depa' && r.code === 'depa2') items[draggedIndex].cuadro = 'Cnone';
+            renderCards();
+          }
+        };
+        bar.appendChild(div);
+      });
+    }
+
+    function setTag(idx, field, code) {
+      items[idx][field] = code;
+      if (field === 'depa' && code === 'depa2') items[idx].cuadro = 'Cnone';
+      renderCards();
+    }
+
+    function renderCards() {
+      const grid = document.getElementById('cardsGrid');
+      grid.innerHTML = '';
+      items.forEach((it, idx) => {
+        const target = `${it.depa}_${it.mesa}_${it.silla}_${it.sofa}_${it.cuadro}.jpeg`;
+        const card = document.createElement('div');
+        card.className = 'card';
+        card.innerHTML = `
+          <img src="/mobi/assets/generated/approved/${it.file}" draggable="true" />
+          <div class="card-body">
+            <div class="orig">Actual: ${it.file}</div>
+            <div class="target">Nuevo: ${target}</div>
+            <div class="pills">
+              ${['depa2','depa4'].map(c => `<button class="pill ${it.depa===c?'active':''}" onclick="setTag(${idx},'depa','${c}')">${c}</button>`).join('')}
+              ${['M1','M2'].map(c => `<button class="pill ${it.mesa===c?'active':''}" onclick="setTag(${idx},'mesa','${c}')">${c}</button>`).join('')}
+              ${['S1','S2'].map(c => `<button class="pill ${it.silla===c?'active':''}" onclick="setTag(${idx},'silla','${c}')">${c}</button>`).join('')}
+              ${['F1','F2'].map(c => `<button class="pill ${it.sofa===c?'active':''}" onclick="setTag(${idx},'sofa','${c}')">${c}</button>`).join('')}
+              ${['C1','C2','Cnone'].map(c => `<button class="pill ${it.cuadro===c?'active':''}" onclick="setTag(${idx},'cuadro','${c}')">${c}</button>`).join('')}
+            </div>
+          </div>
+        `;
+        card.querySelector('img').ondragstart = () => { draggedIndex = idx; };
+        grid.appendChild(card);
+      });
+    }
+
+    function getMapping() {
+      return items.map(it => ({
+        from: it.file,
+        to: `${it.depa}_${it.mesa}_${it.silla}_${it.sofa}_${it.cuadro}.jpeg`
+      }));
+    }
+
+    function copyMapping() {
+      navigator.clipboard.writeText(JSON.stringify(getMapping(), null, 2));
+      document.getElementById('statusMsg').textContent = '✓ Mapeo copiado al portapapeles';
+    }
+
+    function downloadMapping() {
+      const blob = new Blob([JSON.stringify(getMapping(), null, 2)], { type: 'application/json' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = 'mobi-mapping.json';
+      a.click();
+    }
+
+    renderRefs();
+    renderCards();
+  </script>
+</body>
+</html>

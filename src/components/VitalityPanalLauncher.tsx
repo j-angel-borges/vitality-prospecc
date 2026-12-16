@@ -113,14 +113,56 @@ export const VitalityPanalLauncher: React.FC = () => {
     return () => cancelAnimationFrame(animId);
   }, [targetPos]);
 
+  const [isProspeccHubOpen, setIsProspeccHubOpen] = useState(false);
+
   // Sub-app click gatekeeper: protect CRM and FormDemo if user is not authenticated
   const handleSubAppClick = (e: React.MouseEvent, app: SubAppBubble) => {
+    if (app.id === 'prospecc') {
+      e.preventDefault();
+      setIsProspeccHubOpen(true);
+      return;
+    }
     const requiresAuth = app.id === 'crm' || app.id === 'formdemo';
     if (requiresAuth && !currentUser) {
       e.preventDefault();
       openLoginModal(`Acceso a ${app.title}`, app.href);
     }
   };
+
+  const prospeccSubApps: SubAppBubble[] = [
+    {
+      id: 'mobi',
+      title: 'Mobi',
+      subtitle: 'Landing Mobi',
+      href: '/mobi',
+      badge: 'Mobi',
+      bgGradient: 'linear-gradient(135deg, #FFFFFF 0%, #F1F5F9 100%)',
+      shadowColor: 'rgba(15, 23, 42, 0.2)',
+      iconSvg: (
+        <img
+          src="/mobi/favicon.svg"
+          alt="Mobi"
+          className="w-8 h-8 sm:w-9 sm:h-9 object-contain"
+        />
+      ),
+    },
+    {
+      id: 'prospecc-tool',
+      title: 'Encuesta de Salud',
+      subtitle: 'Encuesta Salud',
+      href: '/prospecc',
+      badge: 'Embudo',
+      bgGradient: 'linear-gradient(135deg, #064E3B 0%, #059669 100%)',
+      shadowColor: 'rgba(5, 150, 105, 0.35)',
+      iconSvg: (
+        <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="#A7F3D0" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" className="w-7 h-7 sm:w-8 sm:h-8">
+          <circle cx="12" cy="12" r="10"/>
+          <circle cx="12" cy="12" r="6"/>
+          <circle cx="12" cy="12" r="2"/>
+        </svg>
+      ),
+    },
+  ];
 
   // SubApps Definition with balanced mobile sizes & high-contrast clarity
   const subApps: SubAppBubble[] = [
@@ -133,7 +175,7 @@ export const VitalityPanalLauncher: React.FC = () => {
       bgGradient: 'linear-gradient(135deg, #002244 0%, #004D99 100%)',
       shadowColor: 'rgba(0, 77, 153, 0.35)',
       iconSvg: (
-        <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#93C5FD" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" className="w-5 h-5 sm:w-6 sm:h-6">
+        <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="#93C5FD" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" className="w-7 h-7 sm:w-8 sm:h-8">
           <rect x="3" y="3" width="18" height="18" rx="2"/>
           <path d="M3 9h18M9 21V9"/>
         </svg>
@@ -148,7 +190,7 @@ export const VitalityPanalLauncher: React.FC = () => {
       bgGradient: 'linear-gradient(135deg, #78350F 0%, #D97706 100%)',
       shadowColor: 'rgba(217, 119, 6, 0.35)',
       iconSvg: (
-        <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#FDE68A" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" className="w-5 h-5 sm:w-6 sm:h-6">
+        <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="#FDE68A" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" className="w-7 h-7 sm:w-8 sm:h-8">
           <path d="M6 2L3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z"/>
           <line x1="3" y1="6" x2="21" y2="6"/>
           <path d="M16 10a4 4 0 0 1-8 0"/>
@@ -164,7 +206,7 @@ export const VitalityPanalLauncher: React.FC = () => {
       bgGradient: 'linear-gradient(135deg, #064E3B 0%, #059669 100%)',
       shadowColor: 'rgba(5, 150, 105, 0.35)',
       iconSvg: (
-        <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#A7F3D0" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" className="w-5 h-5 sm:w-6 sm:h-6">
+        <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="#A7F3D0" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" className="w-7 h-7 sm:w-8 sm:h-8">
           <circle cx="12" cy="12" r="10"/>
           <circle cx="12" cy="12" r="6"/>
           <circle cx="12" cy="12" r="2"/>
@@ -180,7 +222,7 @@ export const VitalityPanalLauncher: React.FC = () => {
       bgGradient: 'linear-gradient(135deg, #4C1D95 0%, #7C3AED 100%)',
       shadowColor: 'rgba(124, 58, 237, 0.35)',
       iconSvg: (
-        <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#DDD6FE" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" className="w-5 h-5 sm:w-6 sm:h-6">
+        <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="#DDD6FE" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" className="w-7 h-7 sm:w-8 sm:h-8">
           <rect x="3" y="4" width="18" height="18" rx="2" ry="2"/>
           <line x1="16" y1="2" x2="16" y2="6"/>
           <line x1="8" y1="2" x2="8" y2="6"/>
@@ -293,8 +335,11 @@ export const VitalityPanalLauncher: React.FC = () => {
         </div>
 
         {/* Intuitive 2x2 Grid Container with Balanced Icon Size */}
-        <div className="grid grid-cols-2 gap-4 sm:gap-6 max-w-[320px] xs:max-w-[360px] sm:max-w-md w-full place-items-center">
-          {subApps.map((app) => (
+        <div
+          key={isProspeccHubOpen ? 'prospecc-hub' : 'main-hub'}
+          className="grid grid-cols-2 gap-4 sm:gap-6 max-w-[320px] xs:max-w-[360px] sm:max-w-md w-full place-items-center animate-in fade-in zoom-in-95 duration-300"
+        >
+          {(isProspeccHubOpen ? prospeccSubApps : subApps).map((app) => (
             <Link
               key={app.id}
               href={app.href}
@@ -310,20 +355,27 @@ export const VitalityPanalLauncher: React.FC = () => {
                   boxShadow: `0 8px 20px ${app.shadowColor}, inset 0 2px 4px rgba(255,255,255,0.4)`
                 }}
               >
-                <div className="transition-transform duration-200 group-hover:-translate-y-0.5">
+                <div className="flex items-center justify-center transition-transform duration-200 group-hover:scale-105">
                   {app.iconSvg}
                 </div>
-                <span className="mt-1 text-[11px] sm:text-xs font-black tracking-tight text-white drop-shadow-xs">
-                  {app.title}
-                </span>
               </div>
-              {/* Subtitle tag */}
-              <span className="mt-1.5 text-[9px] sm:text-[10px] font-bold text-slate-600 tracking-wide uppercase transition-colors group-hover:text-[#002244]">
-                {app.subtitle}
+              {/* App title below node */}
+              <span className="mt-2 text-xs sm:text-sm font-extrabold text-slate-700 tracking-tight transition-colors group-hover:text-[#002244]">
+                {app.title}
               </span>
             </Link>
           ))}
         </div>
+
+        {isProspeccHubOpen && (
+          <button
+            type="button"
+            onClick={() => setIsProspeccHubOpen(false)}
+            className="mt-6 px-4 py-1.5 rounded-full bg-white/80 hover:bg-white border border-slate-200/90 text-[11px] font-bold text-slate-600 hover:text-[#002244] shadow-2xs transition-all backdrop-blur-md"
+          >
+            ← Volver
+          </button>
+        )}
       </main>
 
       {/* Login Gatekeeper Modal */}

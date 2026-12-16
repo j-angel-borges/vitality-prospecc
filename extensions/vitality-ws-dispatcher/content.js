@@ -18,7 +18,7 @@
  *      como por Nombre de Contacto buscando en la barra lateral de WhatsApp Web).
  *    - Monitorea mensajes entrantes (`message-in` / `data-id^="false_"`) mediante `MutationObserver`
  *      para disparar la parada automática de follow-ups (`replied` / `cancelled` en Firestore).
- * B) En `https://hub.quarz.online/*`, `https://Vitality Prospecc-app.web.app/*`, `https://quarz-group.web.app/*`
+ * B) En `https://vitality-prospecc.web.app/*`, `https://vitality-prospecc.web.app/*`, `https://vitality-prospecc.firebaseapp.com/*`
  *    y `https://Vitality-prospecc.web.app/*`:
  *    - Actúa como puente bidireccional en tiempo real entre Tick Tool y el Service Worker
  *      local de esa sesión de Chrome.
@@ -83,14 +83,14 @@
       const type = String(data.type || '');
       const payload = (data.payload && typeof data.payload === 'object') ? data.payload : data;
 
-      const isPing = type === 'Vitality_TICKTOOL_PING' || type === 'ZENTRY_TICKTOOL_PING';
-      const isScrape = type === 'Vitality_TICKTOOL_SCRAPE_CONTACTS' || type === 'ZENTRY_TICKTOOL_SCRAPE_CONTACTS';
-      const isPushQueue = type === 'Vitality_TICKTOOL_PUSH_QUEUE' || type === 'ZENTRY_TICKTOOL_PUSH_QUEUE';
-      const isTogglePause = type === 'Vitality_TICKTOOL_TOGGLE_PAUSE' || type === 'ZENTRY_TICKTOOL_TOGGLE_PAUSE';
-      const isDispatchNow = type === 'Vitality_TICKTOOL_DISPATCH_NOW' || type === 'ZENTRY_TICKTOOL_DISPATCH_NOW' || type === 'ZENTRY_WS_DISPATCH_CAMPAIGN' || type === 'Vitality_WS_DISPATCH_CAMPAIGN';
-      const isTestSend = type === 'Vitality_TICKTOOL_TEST_SEND' || type === 'ZENTRY_TICKTOOL_TEST_SEND';
-      const isResetDailyCount = type === 'Vitality_TICKTOOL_RESET_DAILY_COUNT' || type === 'ZENTRY_TICKTOOL_RESET_DAILY_COUNT';
-      const isSetDailyLimit = type === 'Vitality_TICKTOOL_SET_DAILY_LIMIT' || type === 'ZENTRY_TICKTOOL_SET_DAILY_LIMIT';
+      const isPing = type === 'Vitality_TICKTOOL_PING' || type === 'VITALITY_TICKTOOL_PING';
+      const isScrape = type === 'Vitality_TICKTOOL_SCRAPE_CONTACTS' || type === 'VITALITY_TICKTOOL_SCRAPE_CONTACTS';
+      const isPushQueue = type === 'Vitality_TICKTOOL_PUSH_QUEUE' || type === 'VITALITY_TICKTOOL_PUSH_QUEUE';
+      const isTogglePause = type === 'Vitality_TICKTOOL_TOGGLE_PAUSE' || type === 'VITALITY_TICKTOOL_TOGGLE_PAUSE';
+      const isDispatchNow = type === 'Vitality_TICKTOOL_DISPATCH_NOW' || type === 'VITALITY_TICKTOOL_DISPATCH_NOW' || type === 'VITALITY_WS_DISPATCH_CAMPAIGN' || type === 'Vitality_WS_DISPATCH_CAMPAIGN';
+      const isTestSend = type === 'Vitality_TICKTOOL_TEST_SEND' || type === 'VITALITY_TICKTOOL_TEST_SEND';
+      const isResetDailyCount = type === 'Vitality_TICKTOOL_RESET_DAILY_COUNT' || type === 'VITALITY_TICKTOOL_RESET_DAILY_COUNT';
+      const isSetDailyLimit = type === 'Vitality_TICKTOOL_SET_DAILY_LIMIT' || type === 'VITALITY_TICKTOOL_SET_DAILY_LIMIT';
 
       if (isPing) {
         safeRuntimeSendMessage({ type: 'TICKTOOL_GET_STATUS' }, response => {
@@ -100,7 +100,7 @@
             state: response?.state || null
           };
           window.postMessage(pong, '*');
-          window.postMessage({ ...pong, type: 'ZENTRY_TICKTOOL_PONG' }, '*');
+          window.postMessage({ ...pong, type: 'VITALITY_TICKTOOL_PONG' }, '*');
         });
       } else if (isScrape) {
         safeRuntimeSendMessage({ type: 'TICKTOOL_SCRAPE_CONTACTS_NOW' }, response => {
@@ -111,7 +111,7 @@
             state: response?.state || null
           };
           window.postMessage(syncMsg, '*');
-          window.postMessage({ ...syncMsg, type: 'ZENTRY_TICKTOOL_CONTACTS_SYNC' }, '*');
+          window.postMessage({ ...syncMsg, type: 'VITALITY_TICKTOOL_CONTACTS_SYNC' }, '*');
         });
       } else if (isPushQueue) {
         const rawItems = payload?.items || data.items || [];
@@ -130,7 +130,7 @@
               state: response?.state || null
             };
             window.postMessage(syncedMsg, '*');
-            window.postMessage({ ...syncedMsg, type: 'ZENTRY_TICKTOOL_QUEUE_SYNCED' }, '*');
+            window.postMessage({ ...syncedMsg, type: 'VITALITY_TICKTOOL_QUEUE_SYNCED' }, '*');
           }
         );
       } else if (isTogglePause) {
@@ -145,7 +145,7 @@
               state: response?.state || null
             };
             window.postMessage(statusMsg, '*');
-            window.postMessage({ ...statusMsg, type: 'ZENTRY_TICKTOOL_STATUS_UPDATED' }, '*');
+            window.postMessage({ ...statusMsg, type: 'VITALITY_TICKTOOL_STATUS_UPDATED' }, '*');
           }
         );
       } else if (isDispatchNow) {
@@ -155,7 +155,7 @@
             state: response?.state || null
           };
           window.postMessage(statusMsg, '*');
-          window.postMessage({ ...statusMsg, type: 'ZENTRY_TICKTOOL_STATUS_UPDATED' }, '*');
+          window.postMessage({ ...statusMsg, type: 'VITALITY_TICKTOOL_STATUS_UPDATED' }, '*');
         });
       } else if (isResetDailyCount) {
         safeRuntimeSendMessage({ type: 'TICKTOOL_RESET_DAILY_COUNT' }, response => {
@@ -164,7 +164,7 @@
             state: response?.state || null
           };
           window.postMessage(statusMsg, '*');
-          window.postMessage({ ...statusMsg, type: 'ZENTRY_TICKTOOL_STATUS_UPDATED' }, '*');
+          window.postMessage({ ...statusMsg, type: 'VITALITY_TICKTOOL_STATUS_UPDATED' }, '*');
         });
       } else if (isSetDailyLimit) {
         safeRuntimeSendMessage({ type: 'TICKTOOL_SET_DAILY_LIMIT', limit: payload?.limit || data.limit || 100 }, response => {
@@ -173,7 +173,7 @@
             state: response?.state || null
           };
           window.postMessage(statusMsg, '*');
-          window.postMessage({ ...statusMsg, type: 'ZENTRY_TICKTOOL_STATUS_UPDATED' }, '*');
+          window.postMessage({ ...statusMsg, type: 'VITALITY_TICKTOOL_STATUS_UPDATED' }, '*');
         });
       } else if (isTestSend) {
         safeRuntimeSendMessage(
@@ -226,6 +226,176 @@
 
   // ── CONTEXTO A: WHATSAPP WEB (`https://web.whatsapp.com/*`) ─────────────────
   console.log('[Vitality Tick Tool v1.3.1] Content script + Agenda Scraper + Video/Media Auto-Send activo en WhatsApp Web.');
+
+  injectWaIdentityDetector();
+  // ── BLINDAJE DE IDENTIDAD TELEFÓNICA OFICIAL DE VITALITY (+51 942 575 253) ──
+  const VITALITY_OFFICIAL_NUMBER_9DIGITS = '942575253';
+  const VITALITY_OFFICIAL_NUMBER_FULL = '51942575253';
+  const VITALITY_OFFICIAL_NUMBER_DISPLAY = '+51 942 575 253';
+
+  // Inyectar detector en el contexto MAIN de web.whatsapp.com para consultar Store.Conn.wid.user
+  function injectWaIdentityDetector() {
+    if (document.getElementById('vitality-identity-probe')) return;
+    try {
+      const script = document.createElement('script');
+      script.id = 'vitality-identity-probe';
+      script.textContent = `
+      (function() {
+        function resolveWid() {
+          try {
+            if (window.Store && window.Store.Conn && window.Store.Conn.wid) {
+              const u = window.Store.Conn.wid.user;
+              if (u) return String(u);
+            }
+          } catch (_) {}
+          try {
+            if (window.Store && window.Store.User && typeof window.Store.User.getMaybeMeUser === 'function') {
+              const me = window.Store.User.getMaybeMeUser();
+              if (me && me.user) return String(me.user);
+            }
+          } catch (_) {}
+          try {
+            const raw = window.localStorage.getItem('last-wid-md') || window.localStorage.getItem('last-wid');
+            if (raw) {
+              const clean = raw.replace(/["']/g, '');
+              const userPart = clean.split(/[:@]/)[0].replace(/\\D/g, '');
+              if (userPart && userPart.length >= 8) return userPart;
+            }
+          } catch (_) {}
+          return null;
+        }
+
+        function broadcastIdentity() {
+          const u = resolveWid();
+          if (u) {
+            document.documentElement.setAttribute('data-vitality-wa-user', u);
+            window.postMessage({ type: 'VITALITY_WA_IDENTITY_PONG', user: u }, '*');
+          }
+        }
+
+        broadcastIdentity();
+        setInterval(broadcastIdentity, 2500);
+      })();
+      `;
+      (document.head || document.documentElement).appendChild(script);
+    } catch (_) {}
+  }
+
+  // Listener para capturar la respuesta del probe
+  window.addEventListener('message', event => {
+    if (event.data && event.data.type === 'VITALITY_WA_IDENTITY_PONG' && event.data.user) {
+      window.__vitalityCurrentWaUser = String(event.data.user);
+    }
+  });
+
+  function getConnectedWhatsAppUser() {
+    // 1. Atributo inyectado en documentElement
+    const domUser = document.documentElement.getAttribute('data-vitality-wa-user');
+    if (domUser) {
+      const digits = domUser.replace(/\D/g, '');
+      if (digits) return digits;
+    }
+    // 2. localStorage de web.whatsapp.com accesible directamente por content script
+    try {
+      const raw = window.localStorage.getItem('last-wid-md') || window.localStorage.getItem('last-wid');
+      if (raw) {
+        const clean = raw.replace(/["']/g, '');
+        const userPart = clean.split(/[:@]/)[0].replace(/\D/g, '');
+        if (userPart && userPart.length >= 8) return userPart;
+      }
+    } catch (_) {}
+    // 3. Variable en memoria
+    if (window.__vitalityCurrentWaUser) {
+      return String(window.__vitalityCurrentWaUser).replace(/\D/g, '');
+    }
+    return null;
+  }
+
+  function validateVitalityAccount() {
+    const user = getConnectedWhatsAppUser();
+    if (!user) {
+      return {
+        isAuthorized: false,
+        connectedNumber: null,
+        reason: 'NOT_CONNECTED',
+        message: 'WhatsApp Web no tiene una sesión activa o está cargando.'
+      };
+    }
+    const digits = user.replace(/\D/g, '');
+    const isMatch =
+      digits === VITALITY_OFFICIAL_NUMBER_9DIGITS ||
+      digits === VITALITY_OFFICIAL_NUMBER_FULL ||
+      digits.endsWith(VITALITY_OFFICIAL_NUMBER_9DIGITS);
+
+    if (isMatch) {
+      return {
+        isAuthorized: true,
+        connectedNumber: digits,
+        reason: 'AUTHORIZED',
+        message: 'Sesión corporativa oficial de Vitality conectada.'
+      };
+    } else {
+      return {
+        isAuthorized: false,
+        connectedNumber: digits,
+        reason: 'UNAUTHORIZED_ACCOUNT',
+        message: `⚠️ Sesión de WhatsApp incorrecta: Estás conectado con un número no autorizado (+${digits}). Cambia al perfil corporativo de Vitality (${VITALITY_OFFICIAL_NUMBER_DISPLAY}) para iniciar la campaña.`
+      };
+    }
+  }
+
+  function showUnauthorizedAccountModal(connectedNumber) {
+    let existing = document.getElementById('vitality-unauthorized-modal');
+    if (existing) existing.remove();
+
+    const modal = document.createElement('div');
+    modal.id = 'vitality-unauthorized-modal';
+    modal.style.cssText = `
+      position: fixed;
+      top: 0; left: 0; right: 0; bottom: 0;
+      background: rgba(11, 17, 32, 0.88);
+      backdrop-filter: blur(8px);
+      z-index: 9999999;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      padding: 20px;
+    `;
+    modal.innerHTML = `
+      <div style="background: #ffffff; border-radius: 16px; max-width: 500px; width: 100%; padding: 28px; box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.35); border: 2px solid #EF4444; text-align: center; color: #1e293b;">
+        <div style="width: 56px; height: 56px; border-radius: 50%; background: #FEE2E2; color: #DC2626; display: flex; align-items: center; justify-content: center; margin: 0 auto 16px auto; font-size: 28px;">
+          ⚠️
+        </div>
+        <h2 style="font-size: 20px; font-weight: 800; color: #1E293B; margin-bottom: 12px; line-height: 1.3;">
+          Sesión de WhatsApp incorrecta
+        </h2>
+        <p style="font-size: 15px; color: #475569; line-height: 1.5; margin-bottom: 16px;">
+          Estás conectado con un número no autorizado (<strong style="color: #DC2626;">+${connectedNumber || 'Desconocido'}</strong>). Cambia al perfil corporativo de Vitality (<strong>942 575 253</strong>) para iniciar la campaña.
+        </p>
+        <div style="background: #EFF6FF; border: 1px solid #BFDBFE; border-radius: 10px; padding: 14px; margin-bottom: 18px; text-align: left;">
+          <p style="font-size: 13px; color: #1E40AF; font-weight: 700; margin-bottom: 4px;">
+            🛡️ Número Corporativo Oficial Requerido:
+          </p>
+          <p style="font-size: 17px; font-weight: 900; color: #004D99; margin: 0;">
+            ${VITALITY_OFFICIAL_NUMBER_DISPLAY}
+          </p>
+          <p style="font-size: 12px; color: #64748B; margin-top: 6px;">
+            El despachador de Vitality bloquea de forma preventiva cualquier envío desde números personales o ajenos para evitar cruce de identidades.
+          </p>
+        </div>
+        <p style="font-size: 12.5px; color: #991B1B; font-weight: 700; margin-bottom: 20px; background: #FEF2F2; padding: 10px; border-radius: 8px;">
+          🚫 Prohibido terminantemente cualquier envío a través de sesiones personales o de Zentry.
+        </p>
+        <button id="vitality-btn-close-modal" style="background: #002244; color: #ffffff; border: none; border-radius: 8px; padding: 10px 24px; font-size: 14px; font-weight: 700; cursor: pointer; box-shadow: 0 4px 12px rgba(0,34,68,0.25);">
+          Entendido / Cambiar Perfil
+        </button>
+      </div>
+    `;
+    document.body.appendChild(modal);
+    modal.querySelector('#vitality-btn-close-modal').onclick = () => modal.remove();
+  }
+
 
   // ── CAPTURA INMEDIATA DE PARÁMETROS URL DE ENVÍO ─────────────────────────────
   // En WhatsApp Web, el router interno borra los query params en milisegundos (/send?phone=... -> /).
@@ -1521,7 +1691,35 @@
         return true;
       }
 
+            if (message?.type === 'TICKTOOL_CHECK_ACCOUNT_IDENTITY') {
+        const accountAuth = validateVitalityAccount();
+        sendResponse({ accountVerification: accountAuth });
+        return true;
+      }
+
       if (message?.type === 'TICKTOOL_DISPATCH_MESSAGE') {
+        // VALIDACIÓN PRE-ENVÍO: Blindaje de cuenta oficial de Vitality (+51 942 575 253)
+        const accountAuth = validateVitalityAccount();
+        if (!accountAuth.isAuthorized) {
+          console.error('[Vitality Tick Tool] ENVÍO ABORTADO: Cuenta no autorizada conectada:', accountAuth);
+          if (accountAuth.reason === 'UNAUTHORIZED_ACCOUNT') {
+            showUnauthorizedAccountModal(accountAuth.connectedNumber);
+            safeRuntimeSendMessage({
+              type: 'TICKTOOL_ACCOUNT_SECURITY_ALERT',
+              connectedNumber: accountAuth.connectedNumber,
+              reason: 'UNAUTHORIZED_ACCOUNT'
+            });
+          }
+          sendResponse({
+            accepted: false,
+            aborted: true,
+            reason: accountAuth.reason,
+            connectedNumber: accountAuth.connectedNumber,
+            error: accountAuth.message
+          });
+          return true;
+        }
+
         const payloadData = message.payload || {};
         if (payloadData.status === 'cancelled' || payloadData.campaignStatus === 'paused') {
           sendResponse({ accepted: false, reason: 'CANCELLED_OR_PAUSED' });
@@ -1957,7 +2155,7 @@
         <button type="button" class="ztt-wa-action-btn primary" id="ztt-wa-open-scheduler-top">
           👤 Envío Individual / Programar
         </button>
-        <button type="button" class="ztt-wa-action-btn" id="ztt-wa-open-qzhub" title="Abrir panel de campañas en Vitality Prospecc">
+        <button type="button" class="ztt-wa-action-btn" id="ztt-wa-open-vitality" title="Abrir panel de campañas en Vitality Prospecc">
           🚀 Vitality Prospecc
         </button>
       </div>
@@ -1978,10 +2176,10 @@
       topSchedBtn.addEventListener('click', () => openInChatSchedulerModal());
     }
 
-    const openHubBtn = bar.querySelector('#ztt-wa-open-qzhub');
+    const openHubBtn = bar.querySelector('#ztt-wa-open-vitality');
     if (openHubBtn) {
       openHubBtn.addEventListener('click', () => {
-        window.open('https://Vitality Prospecc-app.web.app/#prospeccion', '_blank');
+        window.open('https://vitality-prospecc.web.app/crm', '_blank');
       });
     }
   }

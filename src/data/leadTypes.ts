@@ -20,6 +20,8 @@ export interface ClientFichaData {
   ordenes?: string;
 }
 
+export type AdminRep = 'ALL' | 'Jangel' | 'Ric' | 'Ricfel' | 'Jose Angel' | string;
+
 export interface LeadData {
   id: string;
   timestamp: string;
@@ -33,6 +35,7 @@ export interface LeadData {
   celular: string;
   distrito: string;
   observaciones: string;
+  rowOrder?: number;
   gestCall?: string;
   obserCalls?: string;
   callHistory?: CallLogEntry[];

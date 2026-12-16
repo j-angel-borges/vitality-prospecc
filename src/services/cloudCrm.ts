@@ -185,10 +185,13 @@ export function subscribeToCloudLeads(callback: (leads: LeadData[]) => void): ()
 
 export async function saveCloudLead(lead: LeadData): Promise<void> {
   const docRef = fsDoc(firestoreDb, LEADS_COLLECTION, lead.id);
+  const sanitizedLead = Object.fromEntries(
+    Object.entries(lead).filter(([, v]) => v !== undefined)
+  );
   await fsSetDoc(
     docRef,
     {
-      ...lead,
+      ...sanitizedLead,
       updatedAt: fsServerTimestamp()
     },
     { merge: true }

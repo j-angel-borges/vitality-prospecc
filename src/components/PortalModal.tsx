@@ -110,11 +110,25 @@ export const PortalModal: React.FC<PortalModalProps> = ({
       return tab !== 'Mod Avcn (R)' && tab !== 'Clientes' && !tab.toLowerCase().includes('ric');
     }).length;
 
+    const samiCount = leads.filter(l => {
+      const rep = ((l as any).assignedRep || (l as any).salesRep || '').toLowerCase();
+      const tab = (l.sheetTab || '').toLowerCase();
+      return rep === 'sami' || tab.includes('sami');
+    }).length;
+
+    const marceCount = leads.filter(l => {
+      const rep = ((l as any).assignedRep || (l as any).salesRep || '').toLowerCase();
+      const tab = (l.sheetTab || '').toLowerCase();
+      return rep === 'marce' || tab.includes('marce');
+    }).length;
+
     return {
       Ric: ricCount,
       Ricfel: ricCount,
       Jangel: jangelCount,
       'Jose Angel': jangelCount,
+      Sami: samiCount,
+      Marce: marceCount,
       ALL: leads.length
     };
   }, [leads]);
@@ -579,6 +593,130 @@ export const PortalModal: React.FC<PortalModalProps> = ({
                     }}
                   >
                     {selectedRep === 'Jangel' || selectedRep === 'Jose Angel' ? '✓ Viendo sus leads' : 'Entrar a sus Leads'}
+                  </button>
+                </div>
+
+                {/* Card Sami */}
+                <div
+                  style={{
+                    padding: '16px',
+                    borderRadius: '12px',
+                    background: selectedRep === 'Sami'
+                      ? (isDark ? 'rgba(139, 92, 246, 0.15)' : '#F5F3FF')
+                      : (isDark ? '#1E293B' : '#F8FAFC'),
+                    border: selectedRep === 'Sami'
+                      ? '2px solid #8B5CF6'
+                      : (isDark ? '1px solid #334155' : '1px solid #E2E8F0')
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '8px' }}>
+                    <div style={{ width: '32px', height: '32px', borderRadius: '8px', background: '#EDE9FE', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#6D28D9' }}>
+                      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                        <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>
+                      </svg>
+                    </div>
+                    <span
+                      style={{
+                        fontSize: '0.7rem',
+                        fontWeight: 700,
+                        padding: '2px 8px',
+                        borderRadius: '999px',
+                        background: '#EDE9FE',
+                        color: '#6D28D9'
+                      }}
+                    >
+                      Asesora
+                    </span>
+                  </div>
+                  <h4 style={{ margin: '0 0 4px', fontSize: '0.96rem', fontWeight: 700 }}>Sami</h4>
+                  <p style={{ margin: '0 0 12px', fontSize: '0.78rem', color: isDark ? '#94A3B8' : '#64748B' }}>
+                    samiborgess1503@gmail.com
+                  </p>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '14px' }}>
+                    <span style={{ fontSize: '0.78rem', color: isDark ? '#94A3B8' : '#64748B' }}>Leads asignados:</span>
+                    <strong style={{ fontSize: '0.95rem', color: '#6D28D9' }}>{repCounts.Sami} leads</strong>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onSelectRep('Sami');
+                      onClose();
+                    }}
+                    style={{
+                      width: '100%',
+                      padding: '8px 12px',
+                      borderRadius: '8px',
+                      border: 'none',
+                      background: selectedRep === 'Sami' ? '#6D28D9' : (isDark ? '#334155' : '#E2E8F0'),
+                      color: selectedRep === 'Sami' ? '#FFFFFF' : (isDark ? '#F1F5F9' : '#334155'),
+                      fontWeight: 700,
+                      fontSize: '0.8rem',
+                      cursor: 'pointer'
+                    }}
+                  >
+                    {selectedRep === 'Sami' ? '✓ Viendo sus leads' : 'Entrar a sus Leads'}
+                  </button>
+                </div>
+
+                {/* Card Marce */}
+                <div
+                  style={{
+                    padding: '16px',
+                    borderRadius: '12px',
+                    background: selectedRep === 'Marce'
+                      ? (isDark ? 'rgba(236, 72, 153, 0.15)' : '#FDF2F8')
+                      : (isDark ? '#1E293B' : '#F8FAFC'),
+                    border: selectedRep === 'Marce'
+                      ? '2px solid #EC4899'
+                      : (isDark ? '1px solid #334155' : '1px solid #E2E8F0')
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '8px' }}>
+                    <div style={{ width: '32px', height: '32px', borderRadius: '8px', background: '#FCE7F3', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#BE185D' }}>
+                      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                        <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>
+                      </svg>
+                    </div>
+                    <span
+                      style={{
+                        fontSize: '0.7rem',
+                        fontWeight: 700,
+                        padding: '2px 8px',
+                        borderRadius: '999px',
+                        background: '#FCE7F3',
+                        color: '#BE185D'
+                      }}
+                    >
+                      Asesora
+                    </span>
+                  </div>
+                  <h4 style={{ margin: '0 0 4px', fontSize: '0.96rem', fontWeight: 700 }}>Marce</h4>
+                  <p style={{ margin: '0 0 12px', fontSize: '0.78rem', color: isDark ? '#94A3B8' : '#64748B' }}>
+                    marcelapariacanocampins@gmail.com
+                  </p>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '14px' }}>
+                    <span style={{ fontSize: '0.78rem', color: isDark ? '#94A3B8' : '#64748B' }}>Leads asignados:</span>
+                    <strong style={{ fontSize: '0.95rem', color: '#BE185D' }}>{repCounts.Marce} leads</strong>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onSelectRep('Marce');
+                      onClose();
+                    }}
+                    style={{
+                      width: '100%',
+                      padding: '8px 12px',
+                      borderRadius: '8px',
+                      border: 'none',
+                      background: selectedRep === 'Marce' ? '#BE185D' : (isDark ? '#334155' : '#E2E8F0'),
+                      color: selectedRep === 'Marce' ? '#FFFFFF' : (isDark ? '#F1F5F9' : '#334155'),
+                      fontWeight: 700,
+                      fontSize: '0.8rem',
+                      cursor: 'pointer'
+                    }}
+                  >
+                    {selectedRep === 'Marce' ? '✓ Viendo sus leads' : 'Entrar a sus Leads'}
                   </button>
                 </div>
 

@@ -65,6 +65,18 @@
       "description": "QR Code for Matias",
       "imageUrl": "/fondos/qr-matias.png",
       "imageHint": "qr code"
+    },
+    {
+      "id": "qr-marce",
+      "description": "QR Code for Marce (Marcela Pariacano)",
+      "imageUrl": "/fondos/qr-marce.png",
+      "imageHint": "qr code"
+    },
+    {
+      "id": "qr-sami",
+      "description": "QR Code for Sami (Samira Borges)",
+      "imageUrl": "/fondos/qr-sami.png",
+      "imageHint": "qr code"
     }
   ]
 }

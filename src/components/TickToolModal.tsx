@@ -239,29 +239,48 @@ export interface CustomCampaignTemplate {
   createdAt?: number;
 }
 
+export const VITALITY_OFFICIAL_NUMBER_RAW = '942575253';
+export const VITALITY_OFFICIAL_NUMBER_DISPLAY = '+51 942 575 253';
+
 const LS_CAMPAIGN_DRAFT = 'vitality_campaign_draft_v1';
 
 const DEFAULT_MESSAGE_TEMPLATES: CustomCampaignTemplate[] = [
+  // ── LÍNEA A: FAMILIAS & SALUD NUTRICIONAL ──────────────────────────────────
   {
-    id: 'tpl-expo-maternidad',
-    title: 'Post-Evento Expo Maternidad',
-    body: 'Hola {First Name}, te saluda José Ángel del equipo de Vitality - Royal Prestige. Qué gusto haber conversado contigo en {Origen}. Te escribo al {Phone} para compartirte el acceso a la propuesta de cocina saludable y nutrición para tu familia en {Distrito}. ¿Te queda bien si te envío los detalles por aquí?',
+    id: 'tpl-familias-degustacion',
+    title: 'Degustación Saludable en Casa (Familias)',
+    body: 'Hola {First Name}, te saluda José Ángel del equipo de Vitality. Un gusto haber conectado contigo en {Origen}. Te escribo para coordinar la cortesía de una degustación saludable en tu hogar en {Distrito}, donde preparamos una receta deliciosa cocinando sin agua ni aceite y mostramos los beneficios del Acero Quirúrgico 316L para la salud de tu familia. ¿Te quedaría bien agendar para esta semana?',
     attachments: [],
     createdAt: 1700000000000
   },
   {
-    id: 'tpl-demo-virtual',
-    title: 'Agendar Demo Virtual',
-    body: 'Hola {First Name}, espero que todo vaya excelente en casa. Revisando tu ficha de {Origen}, reservamos 2 cupos esta semana para mostrarte en vivo cómo cocinar saludablemente y sin grasas con Royal Prestige. ¿Prefieres jueves 7:30 pm o sábado por la mañana?',
+    id: 'tpl-familias-nutricion-316l',
+    title: 'Nutrición Familiar & Acero Quirúrgico 316L',
+    body: '¡Hola {Display Name}! Te saludamos de Vitality. Queríamos compartirte una propuesta pensada especialmente para el bienestar y la nutrición en tu hogar en {Distrito}. Descubre cómo maximizar los nutrientes de tus alimentos cocinando sin agua ni aceite con la tecnología de Acero Quirúrgico 316L. ¿Te gustaría conocer cómo disfrutar de esta experiencia culinaria en casa?',
     attachments: [],
     createdAt: 1700000001000
   },
   {
-    id: 'tpl-reactivacion-directa',
-    title: 'Reactivación Directa',
-    body: '¡Hola {Display Name}! Te escribimos de Vitality - Royal Prestige. Sabemos que la rutina familiar es intensa; solo quería confirmar si pudiste revisar la propuesta o si prefieres que coordinemos una breve llamada de 5 minutos.',
+    id: 'tpl-familias-reactivacion',
+    title: 'Seguimiento Familiar & Bienestar Nutricional',
+    body: 'Hola {First Name}, espero que todo marche excelente en casa. Te contacto de Vitality para saber si pudiste revisar la invitación para tu degustación culinaria saludable. Reservamos un par de fechas exclusivas en {Distrito} para mostrarles cómo cuidar la alimentación familiar sin alterar su rutina. ¿Prefieres que coordinemos por este medio o mediante una breve llamada?',
     attachments: [],
     createdAt: 1700000002000
+  },
+  // ── LÍNEA B: RECLUTAMIENTO EJECUTIVO JUVENIL ──────────────────────────────
+  {
+    id: 'tpl-reclutamiento-ejecutivo',
+    title: 'Convocatoria Ejecutivo Comercial Juvenil',
+    body: 'Hola {First Name}, te saluda el equipo de Selección y Talento de Vitality. Revisando tu perfil y tu proyección en {Origen}, te contactamos para invitarte a postular a nuestro programa de formación en ventas de alto valor y desarrollo comercial. Un esquema enfocado 100% en meritocracia, liderazgo y desarrollo profesional. ¿Te gustaría participar en una breve sesión informativa virtual esta semana?',
+    attachments: [],
+    createdAt: 1700000003000
+  },
+  {
+    id: 'tpl-reclutamiento-liderazgo',
+    title: 'Programa de Liderazgo Comercial & Ventas de Alto Valor',
+    body: '¡Hola {Display Name}! Te escribimos del área de Desarrollo Ejecutivo de Vitality. Estamos seleccionando jóvenes con alto dinamismo para formar parte de nuestro equipo comercial de alto valor. Ofrecemos entrenamiento especializado en negociación ejecutiva, desarrollo de liderazgo y un plan de carrera meritocrático con altos ingresos por desempeño. ¿Tienes disponibilidad para una entrevista de 15 minutos?',
+    attachments: [],
+    createdAt: 1700000004000
   }
 ];
 
@@ -305,7 +324,21 @@ export const TickToolModal: React.FC<TickToolModalProps> = ({
   // Extra manually added leads (stored locally & synced to cloud)
   const [extraLeads, setExtraLeads] = useState<LeadData[]>(() => {
     try {
-      const raw = localStorage.getItem('zentry_manual_leads_v2');
+      // Purga estricta de residuos de Zentry para erradicar cualquier contaminación cruzada
+      if (typeof window !== 'undefined') {
+        [
+          'zentry_custom_templates_v2',
+          'zentry_manual_leads_v2',
+          'zentry_archived_outbox_v1',
+          'zentry_ws_outbox_v1',
+          'zentry_ws_campaigns_v1'
+        ].forEach((k) => {
+          try {
+            localStorage.removeItem(k);
+          } catch (_) {}
+        });
+      }
+      const raw = localStorage.getItem('vitality_manual_leads_v1');
       return raw ? JSON.parse(raw) : [];
     } catch {
       return [];
@@ -358,7 +391,7 @@ export const TickToolModal: React.FC<TickToolModalProps> = ({
   const [selectedOutboxIds, setSelectedOutboxIds] = useState<Set<string>>(() => new Set());
   const [archivedOutboxIds, setArchivedOutboxIds] = useState<Set<string>>(() => {
     try {
-      const raw = localStorage.getItem('zentry_archived_outbox_v1');
+      const raw = localStorage.getItem('vitality_archived_outbox_v1');
       return new Set(raw ? JSON.parse(raw) : []);
     } catch {
       return new Set();
@@ -368,19 +401,24 @@ export const TickToolModal: React.FC<TickToolModalProps> = ({
   const persistArchivedSet = (nextSet: Set<string>) => {
     setArchivedOutboxIds(nextSet);
     try {
-      localStorage.setItem('zentry_archived_outbox_v1', JSON.stringify(Array.from(nextSet)));
+      localStorage.setItem('vitality_archived_outbox_v1', JSON.stringify(Array.from(nextSet)));
     } catch {
       // ignore storage errors
     }
   };
 
-  // Templates State with localStorage persistence
+  // Templates State with localStorage persistence (Vitality Native)
   const [templates, setTemplates] = useState<CustomCampaignTemplate[]>(() => {
     try {
-      const raw = localStorage.getItem('zentry_custom_templates_v2');
+      const raw = localStorage.getItem('vitality_custom_templates_v1');
       if (raw) {
         const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          const sanitized = parsed.filter(
+            (t) => !/zentry|colegio|tablet|parental/i.test((t.title || '') + ' ' + (t.body || ''))
+          );
+          if (sanitized.length > 0) return sanitized;
+        }
       }
     } catch (err) {
       console.warn('Error reading saved templates:', err);
@@ -390,7 +428,7 @@ export const TickToolModal: React.FC<TickToolModalProps> = ({
 
   const [activeTemplateId, setActiveTemplateId] = useState<string | null>(() => {
     try {
-      const raw = localStorage.getItem('zentry_custom_templates_v2');
+      const raw = localStorage.getItem('vitality_custom_templates_v1');
       if (raw) {
         const parsed = JSON.parse(raw);
         if (Array.isArray(parsed) && parsed.length > 0) return parsed[0].id;
@@ -398,6 +436,19 @@ export const TickToolModal: React.FC<TickToolModalProps> = ({
     } catch {}
     return DEFAULT_MESSAGE_TEMPLATES[0].id;
   });
+
+  // Seguridad de Cuenta de WhatsApp Web (Blindaje Oficial: 942 575 253)
+  const [waAccountState, setWaAccountState] = useState<{
+    checked: boolean;
+    isAuthorized: boolean;
+    connectedNumber: string | null;
+    statusReason?: string;
+  }>({
+    checked: false,
+    isAuthorized: true,
+    connectedNumber: null
+  });
+  const [isUnauthorizedAccountModalOpen, setIsUnauthorizedAccountModalOpen] = useState<boolean>(false);
 
   // Modals & UI helpers state
   const [isSaveTemplateModalOpen, setIsSaveTemplateModalOpen] = useState<boolean>(false);
@@ -426,7 +477,7 @@ export const TickToolModal: React.FC<TickToolModalProps> = ({
   const persistTemplates = (next: CustomCampaignTemplate[]) => {
     setTemplates(next);
     try {
-      localStorage.setItem('zentry_custom_templates_v2', JSON.stringify(next));
+      localStorage.setItem('vitality_custom_templates_v1', JSON.stringify(next));
     } catch (err) {
       console.warn('LocalStorage limit reached, saving lightweight templates:', err);
       try {
@@ -440,7 +491,7 @@ export const TickToolModal: React.FC<TickToolModalProps> = ({
             dataUrl: a.dataUrl && a.dataUrl.length > 50000 ? '' : a.dataUrl
           }))
         }));
-        localStorage.setItem('zentry_custom_templates_v2', JSON.stringify(lightweight));
+        localStorage.setItem('vitality_custom_templates_v1', JSON.stringify(lightweight));
       } catch (err2) {
         console.error('Error saving templates to storage:', err2);
       }
@@ -559,7 +610,7 @@ export const TickToolModal: React.FC<TickToolModalProps> = ({
     const nextExtras = [newLead, ...extraLeads];
     setExtraLeads(nextExtras);
     try {
-      localStorage.setItem('zentry_manual_leads_v2', JSON.stringify(nextExtras));
+      localStorage.setItem('vitality_manual_leads_v1', JSON.stringify(nextExtras));
     } catch (e) {
       console.warn('LocalStorage error saving manual leads:', e);
     }
@@ -666,8 +717,9 @@ export const TickToolModal: React.FC<TickToolModalProps> = ({
   const [simJitterCountdown, setSimJitterCountdown] = useState<number>(0);
   const [simActiveItem, setSimActiveItem] = useState<WhatsAppOutboxItem | null>(null);
   const [simLog, setSimLog] = useState<string[]>([
-    '[zentry-ws-dispatcher] Service Worker inicializado.',
+    '[vitality-ws-dispatcher] Service Worker inicializado.',
     '[Anti-Ban Engine] Jitter calibrado: 45s - 110s.',
+    '[Security Guard] Blindaje oficial Vitality (+51 942 575 253) verificado.',
     '[Firestore Sync] Conectado a whatsapp_campaigns y whatsapp_outbox.'
   ]);
 
@@ -732,14 +784,45 @@ export const TickToolModal: React.FC<TickToolModalProps> = ({
     showToast('Borrador descartado');
   };
 
-  // Listen for CRM selection events from parent/iframe postMessage
+  // Listen for CRM selection events and WhatsApp account identity security signals
   useEffect(() => {
     const handleMsg = (e: MessageEvent) => {
-      if (e.data && e.data.type === 'ZENTRY_CRM_SELECTION' && Array.isArray(e.data.leadIds)) {
-        if (e.data.leadIds.length > 0) {
+      if (!e.data || typeof e.data !== 'object') return;
+      const { type, leadIds, accountVerification, state } = e.data;
+
+      if ((type === 'VITALITY_CRM_SELECTION' || type === 'Vitality_CRM_SELECTION') && Array.isArray(leadIds)) {
+        if (leadIds.length > 0) {
           setAudienceMode('manual');
-          setSelectedIds(new Set(e.data.leadIds));
+          setSelectedIds(new Set(leadIds));
         }
+      }
+
+      // Verificación de cuenta oficial recibida desde la extensión Vitality WS Dispatcher
+      const verification = accountVerification || state?.accountVerification;
+      if (verification) {
+        const isAuth = Boolean(verification.isAuthorized);
+        const number = verification.connectedNumber || null;
+        setWaAccountState({
+          checked: true,
+          isAuthorized: isAuth,
+          connectedNumber: number,
+          statusReason: verification.reason
+        });
+
+        if (!isAuth && verification.reason === 'UNAUTHORIZED_ACCOUNT') {
+          setIsUnauthorizedAccountModalOpen(true);
+        }
+      }
+
+      if (type === 'VITALITY_ACCOUNT_SECURITY_ALERT' || type === 'Vitality_ACCOUNT_SECURITY_ALERT') {
+        const num = e.data.connectedNumber || null;
+        setWaAccountState({
+          checked: true,
+          isAuthorized: false,
+          connectedNumber: num,
+          statusReason: 'UNAUTHORIZED_ACCOUNT'
+        });
+        setIsUnauthorizedAccountModalOpen(true);
       }
     };
     window.addEventListener('message', handleMsg);
@@ -950,6 +1033,13 @@ export const TickToolModal: React.FC<TickToolModalProps> = ({
   // Save Campaign to Firestore
   const handleSaveCampaign = async () => {
     if (validSelectedLeads.length === 0) return;
+
+    // Validación de Identidad Telefónica Oficial (Blindaje Vitality: 942 575 253)
+    if (waAccountState.checked && !waAccountState.isAuthorized) {
+      setIsUnauthorizedAccountModalOpen(true);
+      return;
+    }
+
     setIsSaving(true);
     setSaveSuccessBanner(null);
 
@@ -974,18 +1064,17 @@ export const TickToolModal: React.FC<TickToolModalProps> = ({
       dailyBatchLimit
     });
 
-    // Notify Chrome extension if installed + push full outbox items with attachments
+    // Notify Chrome extension if installed + push full outbox items with attachments (Vitality WS Dispatcher)
     try {
       const pushPayload = {
         items: result.outboxItems,
         campaignId: result.campaign.id,
         campaignName: result.campaign.name,
-        dispatchImmediately: timingMode === 'now'
+        dispatchImmediately: timingMode === 'now',
+        authorizedNumber: VITALITY_OFFICIAL_NUMBER_RAW
       };
       window.postMessage({ type: 'Vitality_TICKTOOL_PUSH_QUEUE', payload: pushPayload, ...pushPayload }, '*');
-      window.postMessage({ type: 'ZENTRY_TICKTOOL_PUSH_QUEUE', payload: pushPayload, ...pushPayload }, '*');
       window.postMessage({ type: 'Vitality_WS_DISPATCH_CAMPAIGN', campaignId: result.campaign.id, totalQueued: result.outboxItems.length }, '*');
-      window.postMessage({ type: 'ZENTRY_WS_DISPATCH_CAMPAIGN', campaignId: result.campaign.id, totalQueued: result.outboxItems.length }, '*');
     } catch (e) {}
 
     setIsSaving(false);
@@ -3645,8 +3734,8 @@ export const TickToolModal: React.FC<TickToolModalProps> = ({
               </div>
               <div style={{ fontSize: '0.74rem', color: '#475569', background: '#F8FAFC', padding: '10px', borderRadius: '8px', border: '1px solid #E2E8F0' }}>
                 <strong>Ruta Extensión Chrome:</strong>
-                <div style={{ fontFamily: 'monospace', fontSize: '0.7rem', color: '#533B87', marginTop: '4px', wordBreak: 'break-all' }}>
-                  D:\1_jose_angel\1_GitHub\Quarz\QZ-HUB\extensions\zentry-ws-dispatcher
+                <div style={{ fontFamily: 'monospace', fontSize: '0.7rem', color: '#004D99', marginTop: '4px', wordBreak: 'break-all' }}>
+                  D:\1_jose_angel\1_GitHub\Vitality\vitality-ws-dispatcher
                 </div>
               </div>
             </div>
@@ -4092,6 +4181,126 @@ export const TickToolModal: React.FC<TickToolModalProps> = ({
                   }}
                 >
                   + Agregar y Seleccionar
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Modal Advertencia de Alta Prioridad: Sesión de WhatsApp Incorrecta */}
+        {isUnauthorizedAccountModalOpen && (
+          <div
+            style={{
+              position: 'fixed',
+              inset: 0,
+              background: 'rgba(15, 23, 42, 0.82)',
+              backdropFilter: 'blur(6px)',
+              zIndex: 10002,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              padding: '16px'
+            }}
+          >
+            <div
+              style={{
+                background: '#FFFFFF',
+                borderRadius: '16px',
+                width: '100%',
+                maxWidth: '480px',
+                border: '2px solid #EF4444',
+                boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.35)',
+                padding: '24px',
+                textAlign: 'center'
+              }}
+            >
+              <div
+                style={{
+                  width: '52px',
+                  height: '52px',
+                  borderRadius: '50%',
+                  background: '#FEE2E2',
+                  color: '#DC2626',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  margin: '0 auto 14px auto',
+                  fontSize: '26px'
+                }}
+              >
+                ⚠️
+              </div>
+              <h3 style={{ fontSize: '18px', fontWeight: 800, color: '#1E293B', marginBottom: '8px' }}>
+                Sesión de WhatsApp incorrecta
+              </h3>
+              <p style={{ fontSize: '14px', color: '#475569', lineHeight: '1.5', marginBottom: '16px' }}>
+                Estás conectado con un número no autorizado{' '}
+                {waAccountState.connectedNumber ? (
+                  <strong style={{ color: '#DC2626' }}>+{waAccountState.connectedNumber}</strong>
+                ) : (
+                  <strong style={{ color: '#DC2626' }}>(desconocido / ajeno)</strong>
+                )}
+                . Cambia al perfil corporativo de Vitality (<strong>942 575 253</strong>) para iniciar la campaña.
+              </p>
+              <div
+                style={{
+                  background: '#EFF6FF',
+                  border: '1px solid #BFDBFE',
+                  borderRadius: '10px',
+                  padding: '12px',
+                  marginBottom: '16px',
+                  textAlign: 'left'
+                }}
+              >
+                <div style={{ fontSize: '12px', fontWeight: 700, color: '#1E40AF', marginBottom: '4px' }}>
+                  🛡️ Perfil Oficial Requerido:
+                </div>
+                <div style={{ fontSize: '16px', fontWeight: 900, color: '#004D99' }}>
+                  {VITALITY_OFFICIAL_NUMBER_DISPLAY}
+                </div>
+                <div style={{ fontSize: '11.5px', color: '#64748B', marginTop: '4px' }}>
+                  Abre WhatsApp Web con la cuenta corporativa oficial de Vitality antes de despachar.
+                </div>
+              </div>
+              <p style={{ fontSize: '12px', color: '#B91C1C', fontWeight: 700, background: '#FEF2F2', padding: '8px 12px', borderRadius: '8px', marginBottom: '18px' }}>
+                🚫 Prohibido terminantemente cualquier envío a través de sesiones personales o de Zentry.
+              </p>
+              <div style={{ display: 'flex', gap: '10px', justifyContent: 'center' }}>
+                <button
+                  type="button"
+                  onClick={() => setIsUnauthorizedAccountModalOpen(false)}
+                  style={{
+                    padding: '9px 18px',
+                    borderRadius: '8px',
+                    border: '1px solid #CBD5E1',
+                    background: '#FFFFFF',
+                    color: '#475569',
+                    fontSize: '13px',
+                    fontWeight: 600,
+                    cursor: 'pointer'
+                  }}
+                >
+                  Cerrar
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsUnauthorizedAccountModalOpen(false);
+                    window.open('https://web.whatsapp.com', '_blank');
+                  }}
+                  style={{
+                    padding: '9px 20px',
+                    borderRadius: '8px',
+                    border: 'none',
+                    background: '#002244',
+                    color: '#FFFFFF',
+                    fontSize: '13px',
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                    boxShadow: '0 2px 4px rgba(0,34,68,0.25)'
+                  }}
+                >
+                  Abrir WhatsApp Web
                 </button>
               </div>
             </div>

@@ -28,7 +28,7 @@ const formSchema = z.object({
   fullName: z.string().min(3, "Nombre es muy corto"),
   phoneNumber: z.string().min(8, "Número de celular inválido"),
   district: z.string().min(2, "Distrito es requerido"),
-  salesRep: z.string().min(1, "Seleccione un encargado"),
+  salesRep: z.string().min(1, "Seleccione un asignado"),
 })
 
 interface FormSlideProps {
@@ -145,11 +145,11 @@ export function FormSlide({ data, onUpdate, onNext }: FormSlideProps) {
                   name="salesRep"
                   render={({ field }) => (
                     <FormItem>
-                      <FormLabel className="text-xs sm:text-sm font-bold text-primary">Encargado</FormLabel>
+                      <FormLabel className="text-xs sm:text-sm font-bold text-primary">Asignado</FormLabel>
                       <Select onValueChange={field.onChange} defaultValue={field.value}>
                         <FormControl>
                           <SelectTrigger className="h-11 sm:h-13 text-base sm:text-sm bg-white border-primary/20 rounded-xl px-3 sm:px-4">
-                            <SelectValue placeholder="Seleccione un encargado" />
+                            <SelectValue placeholder="Seleccione un asignado" />
                           </SelectTrigger>
                         </FormControl>
                         <SelectContent>
@@ -157,6 +157,8 @@ export function FormSlide({ data, onUpdate, onNext }: FormSlideProps) {
                           <SelectItem value="Ricfel" className="text-sm p-2 sm:p-2.5">Ricfel</SelectItem>
                           <SelectItem value="Faviana" className="text-sm p-2 sm:p-2.5">Faviana</SelectItem>
                           <SelectItem value="Matías" className="text-sm p-2 sm:p-2.5">Matías</SelectItem>
+                          <SelectItem value="Marce" className="text-sm p-2 sm:p-2.5">Marce</SelectItem>
+                          <SelectItem value="Sami" className="text-sm p-2 sm:p-2.5">Sami</SelectItem>
                         </SelectContent>
                       </Select>
                       <FormMessage className="text-xs" />

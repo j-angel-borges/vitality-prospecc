@@ -10,6 +10,8 @@
 document.addEventListener('DOMContentLoaded', () => {
   const waConnectionBadge = document.getElementById('waConnectionBadge');
   const waConnectionText = document.getElementById('waConnectionText');
+  const accountSecurityBadge = document.getElementById('accountSecurityBadge');
+  const accountSecurityText = document.getElementById('accountSecurityText');
   const activeCampaignLabel = document.getElementById('activeCampaignLabel');
   const batchProgressTitle = document.getElementById('batchProgressTitle');
   const batchPercentLabel = document.getElementById('batchPercentLabel');
@@ -41,7 +43,24 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     // 2. Campaña Activa
-    activeCampaignLabel.textContent = state.activeCampaignName || 'Campaña Activa QZ-Hub';
+    // 1.1 Estado de identidad telefónica oficial (+51 942 575 253)
+    if (accountSecurityBadge && accountSecurityText) {
+      const auth = state.accountVerification;
+      if (auth && auth.isAuthorized) {
+        accountSecurityBadge.className = 'status-pill connected';
+        accountSecurityText.textContent = '🛡️ +51 942 575 253 (Oficial)';
+      } else if (auth && auth.reason === 'UNAUTHORIZED_ACCOUNT') {
+        accountSecurityBadge.className = 'status-pill disconnected';
+        accountSecurityBadge.style.background = 'rgba(239, 68, 68, 0.2)';
+        accountSecurityBadge.style.color = '#f87171';
+        accountSecurityText.textContent = `⚠️ No Autorizado (+${auth.connectedNumber || '?'})`;
+      } else {
+        accountSecurityBadge.className = 'status-pill connected';
+        accountSecurityText.textContent = '🛡️ Vitality (942 575 253)';
+      }
+    }
+
+    activeCampaignLabel.textContent = state.activeCampaignName || 'Campaña Activa Vitality';
 
     // 3. Lote en Progreso (X/35)
     const sentToday = Number(state.dailyDispatchedCount) || 0;
@@ -122,7 +141,7 @@ document.addEventListener('DOMContentLoaded', () => {
   });
 
   openHubBtn.addEventListener('click', () => {
-    chrome.tabs.create({ url: 'https://vitality-prospecc.web.app/admin//#prospeccion' });
+    chrome.tabs.create({ url: 'https://vitality-prospecc.web.app/crm' });
   });
 
   refreshStatus();
