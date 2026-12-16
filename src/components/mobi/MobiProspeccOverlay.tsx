@@ -30,17 +30,7 @@ import {
   LS_ACTIVE_MOBI_REP,
   QrMode,
   resolveVitalityRep,
-  buildMobiWhatsAppMessage,
 } from '@/lib/vitalityQrEngine';
-
-const REAL_ESTATE_PROFILES = [
-  'Agente Inmobiliario',
-  'Broker / Inmobiliaria',
-  'Constructora / Desarrolladora',
-  'Arquitecto / Diseñador',
-  'Inversionista / Propietario',
-  'Otro',
-] as const;
 
 type ModalStep = 'form' | 'qr' | 'success';
 
@@ -60,14 +50,10 @@ export function MobiProspeccOverlay() {
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
   const [qrModeSelected, setQrModeSelected] = useState<QrMode>('whatsapp');
 
-  // Form fields (rubro inmobiliario)
+  // Form fields
   const [firstName, setFirstName] = useState('');
   const [lastName, setLastName] = useState('');
   const [phoneNumber, setPhoneNumber] = useState('');
-  const [perfilInmobiliario, setPerfilInmobiliario] = useState<string>(
-    REAL_ESTATE_PROFILES[0]
-  );
-  const [empresaInmobiliaria, setEmpresaInmobiliaria] = useState('');
   const [district, setDistrict] = useState('');
   const [notes, setNotes] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
@@ -109,8 +95,6 @@ export function MobiProspeccOverlay() {
     setFirstName('');
     setLastName('');
     setPhoneNumber('');
-    setPerfilInmobiliario(REAL_ESTATE_PROFILES[0]);
-    setEmpresaInmobiliaria('');
     setDistrict('');
     setNotes('');
     setFormError(null);
@@ -146,11 +130,6 @@ export function MobiProspeccOverlay() {
 
   const activeRepObj = resolveVitalityRep(selectedRep);
   const fullName = [firstName.trim(), lastName.trim()].filter(Boolean).join(' ');
-  const liveMessagePreview = buildMobiWhatsAppMessage(
-    activeRepObj,
-    firstName,
-    fullName
-  );
 
   const handleContinueToQr = (e: React.FormEvent) => {
     e.preventDefault();
@@ -192,20 +171,7 @@ export function MobiProspeccOverlay() {
       const resolvedFullName = [cleanFirst, cleanLast].filter(Boolean).join(' ');
       const cleanPhone = phoneNumber.trim();
       const cleanDistrict = district.trim();
-      const cleanEmpresa = empresaInmobiliaria.trim();
       const cleanNotes = notes.trim();
-
-      const headerTags = [
-        'Mobi Inmobiliario',
-        perfilInmobiliario,
-        cleanEmpresa || null,
-      ]
-        .filter(Boolean)
-        .join(' · ');
-
-      const combinedObservations = cleanNotes
-        ? `[${headerTags}] ${cleanNotes}`
-        : `[${headerTags}]`;
 
       const payload = {
         firstName: cleanFirst,
@@ -221,15 +187,13 @@ export function MobiProspeccOverlay() {
         assignedRep: activeRepObj.label,
         salesRepUid: user?.uid || '',
         createdByUid: user?.uid || '',
-        observaciones: combinedObservations,
-        notes: combinedObservations,
+        observaciones: cleanNotes,
+        notes: cleanNotes,
         sheetTab: 'Mobi',
         estadoCrm: 'nuevo',
         tipoLead: 'cliente',
         source: 'mobi_landing',
         rubro: 'inmobiliario',
-        perfilInmobiliario,
-        empresaInmobiliaria: cleanEmpresa,
         qrModeUsed: qrModeSelected,
         timestamp: new Date().toISOString(),
         createdAt: serverTimestamp(),
@@ -299,8 +263,7 @@ export function MobiProspeccOverlay() {
           className="h-9 sm:h-10 px-3.5 sm:px-4 rounded-full bg-orange-500 hover:bg-orange-600 text-white shadow-lg shadow-orange-500/30 flex items-center gap-1.5 text-xs sm:text-sm font-bold transition-all hover:-translate-y-0.5 active:scale-95"
         >
           <UserPlus className="w-4 h-4 shrink-0" />
-          <span className="hidden xs:inline sm:inline">Agregar Prospecto</span>
-          <span className="sm:hidden">Prospecto</span>
+          <span>Agregar</span>
         </button>
       </div>
 
@@ -401,7 +364,7 @@ export function MobiProspeccOverlay() {
                   className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-orange-500 hover:bg-orange-600 text-white text-xs sm:text-sm font-bold shadow-md transition-colors"
                 >
                   <UserPlus className="w-4 h-4" />
-                  Registrar prospecto inmobiliario ahora
+                  Agregar ahora
                 </button>
               </div>
             </div>
@@ -533,66 +496,22 @@ export function MobiProspeccOverlay() {
                     />
                   </div>
 
-                  {/* Perfil en el rubro inmobiliario */}
+                  {/* Distrito / Zona */}
                   <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                      Perfil en el rubro inmobiliario
+                    <label
+                      htmlFor="mobi-district"
+                      className="block text-xs font-bold text-slate-700 mb-1"
+                    >
+                      Distrito / Zona
                     </label>
-                    <div className="flex flex-wrap gap-1.5">
-                      {REAL_ESTATE_PROFILES.map((profile) => {
-                        const selected = perfilInmobiliario === profile;
-                        return (
-                          <button
-                            key={profile}
-                            type="button"
-                            onClick={() => setPerfilInmobiliario(profile)}
-                            className={`px-3 py-1.5 rounded-xl text-xs font-semibold border transition-all ${
-                              selected
-                                ? 'bg-slate-900 border-slate-900 text-white shadow-sm'
-                                : 'bg-white border-slate-200 text-slate-600 hover:border-slate-400'
-                            }`}
-                          >
-                            {profile}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-
-                  {/* Inmobiliaria / Empresa y Distrito */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div>
-                      <label
-                        htmlFor="mobi-company"
-                        className="block text-xs font-bold text-slate-700 mb-1"
-                      >
-                        Inmobiliaria / Empresa
-                      </label>
-                      <input
-                        id="mobi-company"
-                        type="text"
-                        placeholder="Ej. RE/MAX, Constructora..."
-                        value={empresaInmobiliaria}
-                        onChange={(e) => setEmpresaInmobiliaria(e.target.value)}
-                        className="w-full h-10 px-3 rounded-xl border border-slate-300 bg-white text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-orange-500/30 focus:border-orange-500"
-                      />
-                    </div>
-                    <div>
-                      <label
-                        htmlFor="mobi-district"
-                        className="block text-xs font-bold text-slate-700 mb-1"
-                      >
-                        Distrito / Zona
-                      </label>
-                      <input
-                        id="mobi-district"
-                        type="text"
-                        placeholder="Ej. Miraflores, Surco..."
-                        value={district}
-                        onChange={(e) => setDistrict(e.target.value)}
-                        className="w-full h-10 px-3 rounded-xl border border-slate-300 bg-white text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-orange-500/30 focus:border-orange-500"
-                      />
-                    </div>
+                    <input
+                      id="mobi-district"
+                      type="text"
+                      placeholder="Ej. Miraflores, Surco..."
+                      value={district}
+                      onChange={(e) => setDistrict(e.target.value)}
+                      className="w-full h-11 px-3.5 rounded-xl border border-slate-300 bg-white text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-orange-500/30 focus:border-orange-500"
+                    />
                   </div>
 
                   {/* Notas */}
@@ -611,16 +530,6 @@ export function MobiProspeccOverlay() {
                       onChange={(e) => setNotes(e.target.value)}
                       className="w-full p-3 rounded-xl border border-slate-300 bg-white text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-orange-500/30 focus:border-orange-500"
                     />
-                  </div>
-
-                  {/* Vista previa en vivo del mensaje WhatsApp Mobi */}
-                  <div className="rounded-xl bg-emerald-50/70 border border-emerald-200/80 px-3.5 py-2.5">
-                    <div className="text-[10px] font-bold uppercase tracking-wider text-emerald-700 mb-0.5">
-                      Vista previa del mensaje QR WhatsApp
-                    </div>
-                    <p className="text-xs text-slate-700 italic">
-                      &ldquo;{liveMessagePreview}&rdquo;
-                    </p>
                   </div>
 
                   {formError && (
@@ -648,10 +557,8 @@ export function MobiProspeccOverlay() {
                         {fullName}
                       </p>
                       <p className="text-xs text-slate-500 truncate">
-                        {perfilInmobiliario}
-                        {empresaInmobiliaria.trim() ? ` · ${empresaInmobiliaria.trim()}` : ''}
-                        {' · '}
                         {phoneNumber.trim()}
+                        {district.trim() ? ` · ${district.trim()}` : ''}
                       </p>
                     </div>
                     <button
@@ -685,7 +592,7 @@ export function MobiProspeccOverlay() {
                     ) : (
                       <>
                         <Send className="w-4 h-4" />
-                        <span>GUARDAR PROSPECTO INMOBILIARIO</span>
+                        <span>GUARDAR EN MOBI</span>
                       </>
                     )}
                   </button>
@@ -726,7 +633,7 @@ export function MobiProspeccOverlay() {
                       onClick={resetForm}
                       className="h-11 rounded-xl bg-orange-500 hover:bg-orange-600 text-white font-bold text-xs sm:text-sm transition-colors"
                     >
-                      + Otro prospecto
+                      + Agregar otro
                     </button>
                     <button
                       type="button"
