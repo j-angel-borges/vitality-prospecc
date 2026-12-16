@@ -17,6 +17,7 @@ interface DualQrPanelProps {
   fullName?: string
   brand?: QrBrand
   defaultMode?: QrMode
+  hideDetails?: boolean
   onModeChange?: (mode: QrMode) => void
 }
 
@@ -26,6 +27,7 @@ export function DualQrPanel({
   fullName,
   brand = "vitality",
   defaultMode = "whatsapp",
+  hideDetails = false,
   onModeChange,
 }: DualQrPanelProps) {
   const [mode, setMode] = useState<QrMode>(defaultMode)
@@ -148,22 +150,26 @@ export function DualQrPanel({
               Escanea para enviarme un WhatsApp
             </p>
 
-            {/* Chip de asignado y primer nombre */}
-            <div className="flex flex-wrap items-center justify-center gap-1.5 text-[11px] font-semibold">
-              <span className="px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200">
-                Asignado: {rep.label}
-              </span>
-              {detectedFirstName && (
-                <span className="px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-700 border border-slate-200">
-                  Prospecto: {detectedFirstName}
-                </span>
-              )}
-            </div>
+            {!hideDetails && (
+              <>
+                {/* Chip de asignado y primer nombre */}
+                <div className="flex flex-wrap items-center justify-center gap-1.5 text-[11px] font-semibold">
+                  <span className="px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200">
+                    Asignado: {rep.label}
+                  </span>
+                  {detectedFirstName && (
+                    <span className="px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-700 border border-slate-200">
+                      Prospecto: {detectedFirstName}
+                    </span>
+                  )}
+                </div>
 
-            {/* Vista previa compacta del mensaje */}
-            <p className="w-full text-[11px] leading-snug text-slate-600 bg-emerald-50/60 border border-emerald-100 rounded-xl px-3 py-2 text-center">
-              &ldquo;{waMessage}&rdquo;
-            </p>
+                {/* Vista previa compacta del mensaje */}
+                <p className="w-full text-[11px] leading-snug text-slate-600 bg-emerald-50/60 border border-emerald-100 rounded-xl px-3 py-2 text-center">
+                  &ldquo;{waMessage}&rdquo;
+                </p>
+              </>
+            )}
 
             {/* Utilidades */}
             <div className="flex items-center justify-center gap-2 w-full">

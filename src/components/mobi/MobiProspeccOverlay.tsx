@@ -571,27 +571,12 @@ export function MobiProspeccOverlay() {
                     </div>
                   )}
 
-                  <div className="flex items-center gap-2.5">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setFormError(null);
-                        setModalStep('qr');
-                      }}
-                      title="Ir directo al QR sin registrar lead"
-                      className="h-12 px-4 rounded-2xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-sm shadow-md flex items-center justify-center gap-1.5 shrink-0 transition-all active:scale-[0.98]"
-                    >
-                      <QrCode className="w-4 h-4 text-emerald-400" />
-                      <span>QR</span>
-                    </button>
-                    <button
-                      type="submit"
-                      className="flex-1 h-12 rounded-2xl bg-orange-500 hover:bg-orange-600 text-white font-bold text-sm sm:text-base shadow-lg shadow-orange-500/25 flex items-center justify-center gap-2 transition-all active:scale-[0.99]"
-                    >
-                      <span>Continuar al QR de Mobi</span>
-                      <ArrowRight className="w-4 h-4" />
-                    </button>
-                  </div>
+                  <button
+                    type="submit"
+                    className="w-full h-12 rounded-2xl bg-orange-500 hover:bg-orange-600 text-white font-bold text-sm sm:text-base shadow-lg shadow-orange-500/25 flex items-center justify-center gap-2 transition-all active:scale-[0.99]"
+                  >
+                    <span>Continuar</span>
+                  </button>
                 </form>
               )}
 
@@ -618,39 +603,10 @@ export function MobiProspeccOverlay() {
                       </button>
                     </div>
                   ) : (
-                    <div className="space-y-2.5">
-                      <div className="flex items-center justify-between gap-2 rounded-2xl bg-slate-50 border border-slate-200 px-3.5 py-2">
-                        <span className="text-xs font-semibold text-slate-600">
-                          QR directo (sin guardar lead)
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => setModalStep('form')}
-                          className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold bg-orange-50 hover:bg-orange-100 text-orange-700 transition-colors"
-                        >
-                          <ArrowLeft className="w-3.5 h-3.5" />
-                          Llenar lead
-                        </button>
-                      </div>
-                      <div className="flex flex-wrap justify-center gap-1.5">
-                        {VITALITY_SALES_REPS.map((rep) => {
-                          const active = rep.id === activeRepObj.id;
-                          return (
-                            <button
-                              key={rep.id}
-                              type="button"
-                              onClick={() => handleSelectRep(rep.label)}
-                              className={`px-2.5 py-1 rounded-full text-[11px] font-bold border transition-all ${
-                                active
-                                  ? 'bg-orange-500 border-orange-500 text-white shadow-sm'
-                                  : 'bg-white border-slate-200 text-slate-600 hover:border-orange-300 hover:text-orange-600'
-                              }`}
-                            >
-                              {rep.label}
-                            </button>
-                          );
-                        })}
-                      </div>
+                    <div className="flex items-center justify-center rounded-2xl bg-slate-50 border border-slate-200 px-3.5 py-2">
+                      <span className="text-xs font-semibold text-slate-600">
+                        QR directo (sin guardar lead)
+                      </span>
                     </div>
                   )}
 
@@ -661,6 +617,7 @@ export function MobiProspeccOverlay() {
                     firstName={firstName}
                     fullName={fullName}
                     defaultMode="whatsapp"
+                    hideDetails={true}
                     onModeChange={setQrModeSelected}
                   />
 
@@ -687,7 +644,7 @@ export function MobiProspeccOverlay() {
                       className="w-full h-11 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs sm:text-sm flex items-center justify-center gap-1.5 transition-colors"
                     >
                       <ArrowLeft className="w-4 h-4" />
-                      <span>Volver para llenar y guardar el lead</span>
+                      <span>Volver</span>
                     </button>
                   )}
                 </div>
@@ -717,6 +674,7 @@ export function MobiProspeccOverlay() {
                       firstName={firstName}
                       fullName={fullName}
                       defaultMode={qrModeSelected}
+                      hideDetails={true}
                       onModeChange={setQrModeSelected}
                     />
                   </div>
