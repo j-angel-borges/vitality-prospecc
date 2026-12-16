@@ -2248,7 +2248,7 @@ export const VitalityAdmin: React.FC<Props> = ({ leads, onClose, onUpdateLead, o
         return isUltraAdmin;
       }
       if (selectedRep === 'Ric' || selectedRep === 'Ricfel') {
-        return tab === 'Mod Avcn (R)' || tab === 'Clientes' || tab.toLowerCase().includes('ric');
+        return tab === 'Mod Avcn (R)' || tab === 'Clientes' || tab === 'Mobi' || tab.toLowerCase().includes('ric');
       }
       if (selectedRep === 'Jose Angel' || selectedRep === 'Jangel') {
         return tab !== 'Mod Avcn (R)' && tab !== 'Clientes' && !tab.toLowerCase().includes('ric');

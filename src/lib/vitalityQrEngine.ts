@@ -1,4 +1,7 @@
 export type QrMode = 'whatsapp' | 'vcard';
+export type QrBrand = 'vitality' | 'mobi';
+
+export const LS_ACTIVE_MOBI_REP = 'mobi_active_sales_rep_v1';
 
 export interface VitalitySalesRep {
   id: string;
@@ -180,12 +183,28 @@ export function buildVitalityWhatsAppMessage(
 }
 
 /**
+ * Construye el mensaje de WhatsApp para prospectos del rubro inmobiliario en Mobi.
+ */
+export function buildMobiWhatsAppMessage(
+  rep: VitalitySalesRep,
+  firstName?: string,
+  fullNameFallback?: string
+): string {
+  const cleanFirstName = extractStrictFirstName(firstName, fullNameFallback);
+  if (cleanFirstName) {
+    return `Hola ${rep.whatsappName}, soy ${cleanFirstName}, cuéntame más sobre Mobi.`;
+  }
+  return `Hola ${rep.whatsappName}, cuéntame más sobre Mobi.`;
+}
+
+/**
  * Genera la URL de WhatsApp (`https://wa.me/...`), mensaje, primer nombre y representante resuelto.
  */
 export function buildVitalityWhatsAppUrl(
   repIdOrName?: string,
   firstName?: string,
-  fullNameFallback?: string
+  fullNameFallback?: string,
+  brand: QrBrand = 'vitality'
 ): {
   url: string;
   message: string;
@@ -195,7 +214,10 @@ export function buildVitalityWhatsAppUrl(
 } {
   const rep = resolveVitalityRep(repIdOrName);
   const cleanFirstName = extractStrictFirstName(firstName, fullNameFallback);
-  const message = buildVitalityWhatsAppMessage(rep, firstName, fullNameFallback);
+  const message =
+    brand === 'mobi'
+      ? buildMobiWhatsAppMessage(rep, firstName, fullNameFallback)
+      : buildVitalityWhatsAppMessage(rep, firstName, fullNameFallback);
   const cleanPhone = rep.phone.replace(/\D/g, '');
   const hasValidPhone = cleanPhone.length >= 8;
   const url = hasValidPhone

@@ -6,6 +6,7 @@ import { QRCodeSVG } from "qrcode.react"
 import { Check, Copy, ExternalLink, Download, AlertCircle } from "lucide-react"
 import {
   QrMode,
+  QrBrand,
   buildVitalityWhatsAppUrl,
   downloadVitalityVCard,
 } from "@/lib/vitalityQrEngine"
@@ -14,6 +15,7 @@ interface DualQrPanelProps {
   salesRep: string
   firstName?: string
   fullName?: string
+  brand?: QrBrand
   defaultMode?: QrMode
   onModeChange?: (mode: QrMode) => void
 }
@@ -22,6 +24,7 @@ export function DualQrPanel({
   salesRep,
   firstName,
   fullName,
+  brand = "vitality",
   defaultMode = "whatsapp",
   onModeChange,
 }: DualQrPanelProps) {
@@ -29,13 +32,15 @@ export function DualQrPanel({
   const [copied, setCopied] = useState(false)
   const [staticImgError, setStaticImgError] = useState(false)
 
+  const isMobi = brand === "mobi"
+
   const {
     url: waUrl,
     message: waMessage,
     firstName: detectedFirstName,
     rep,
     hasValidPhone,
-  } = buildVitalityWhatsAppUrl(salesRep, firstName, fullName)
+  } = buildVitalityWhatsAppUrl(salesRep, firstName, fullName, brand)
 
   const handleSelectMode = (nextMode: QrMode) => {
     setMode(nextMode)
@@ -95,8 +100,12 @@ export function DualQrPanel({
           onClick={() => handleSelectMode("vcard")}
           className={`flex items-center justify-center gap-1.5 py-2.5 px-2.5 rounded-lg text-xs sm:text-sm font-bold transition-all ${
             mode === "vcard"
-              ? "bg-primary text-primary-foreground shadow-md"
-              : "text-slate-600 hover:text-primary hover:bg-white/70"
+              ? isMobi
+                ? "bg-orange-600 text-white shadow-md"
+                : "bg-primary text-primary-foreground shadow-md"
+              : isMobi
+                ? "text-slate-600 hover:text-orange-600 hover:bg-white/70"
+                : "text-slate-600 hover:text-primary hover:bg-white/70"
           }`}
         >
           <svg
@@ -211,7 +220,9 @@ export function DualQrPanel({
               type="button"
               onClick={() => downloadVitalityVCard(rep)}
               title="Toca para descargar tarjeta de contacto (.vcf)"
-              className="group p-2.5 bg-white rounded-2xl border-2 border-primary shadow-lg flex items-center justify-center transition-transform hover:scale-[1.02] active:scale-95 cursor-pointer"
+              className={`group p-2.5 bg-white rounded-2xl border-2 ${
+                isMobi ? "border-orange-500" : "border-primary"
+              } shadow-lg flex items-center justify-center transition-transform hover:scale-[1.02] active:scale-95 cursor-pointer`}
             >
               <QRCodeSVG
                 value={rep.vcard}
@@ -223,7 +234,11 @@ export function DualQrPanel({
               />
             </button>
           ) : !staticImgError && rep.staticQrUrl ? (
-            <div className="relative w-44 h-44 border-2 border-primary rounded-2xl overflow-hidden p-2 bg-white shadow-lg">
+            <div
+              className={`relative w-44 h-44 border-2 ${
+                isMobi ? "border-orange-500" : "border-primary"
+              } rounded-2xl overflow-hidden p-2 bg-white shadow-lg`}
+            >
               <Image
                 src={rep.staticQrUrl}
                 alt={`Código QR de contacto de ${rep.label}`}
@@ -238,7 +253,11 @@ export function DualQrPanel({
             </div>
           )}
 
-          <p className="text-center font-bold text-primary text-xs sm:text-sm">
+          <p
+            className={`text-center font-bold text-xs sm:text-sm ${
+              isMobi ? "text-orange-600" : "text-primary"
+            }`}
+          >
             Escanea o toca para agregarme a contactos
           </p>
 
@@ -246,7 +265,11 @@ export function DualQrPanel({
             <button
               type="button"
               onClick={() => downloadVitalityVCard(rep)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-primary/10 hover:bg-primary/20 text-primary transition-colors"
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+                isMobi
+                  ? "bg-orange-50 hover:bg-orange-100 text-orange-700"
+                  : "bg-primary/10 hover:bg-primary/20 text-primary"
+              }`}
             >
               <Download className="w-3.5 h-3.5" />
               Descargar contacto (.vcf)

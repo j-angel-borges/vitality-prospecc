@@ -75,6 +75,23 @@
       box-shadow: 0 8px 20px rgba(249, 115, 22, 0.25);
     }
     .btn-orange:hover { background: var(--orange-hover); }
+    .btn-outline {
+      background: #fff;
+      color: var(--ink);
+      border: 1.5px solid var(--border);
+      box-shadow: 0 4px 12px rgba(15, 23, 42, 0.06);
+    }
+    .btn-outline:hover {
+      border-color: var(--orange);
+      color: var(--orange);
+    }
+    .hero-actions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: center;
+      gap: 12px;
+    }
     .btn-sm { padding: 9px 18px; font-size: 0.85rem; }
 
     /* Hero */
@@ -467,7 +484,10 @@
         Transforma espacios vacíos en hogares personalizados en tiempo real.
         Una herramienta que te obsequiamos para que tus clientes diseñen su vida antes de firmar.
       </p>
-      <button class="btn btn-orange" onclick="openDemo()">Ver la magia en acción</button>
+      <div class="hero-actions">
+        <button class="btn btn-orange" onclick="openDemo()">Ver la magia en acción</button>
+        <button class="btn btn-outline" onclick="openMobiProspect()">Registrar Prospecto Inmobiliario</button>
+      </div>
     </section>
 
     <section class="examples-carousel" style="padding: 12px 0 40px; overflow: hidden;">
@@ -579,7 +599,10 @@
     <div class="demo-window">
       <div class="demo-topbar">
         <span>mobi Live Demo</span>
-        <button class="close-btn" onclick="closeDemo()">&times;</button>
+        <div style="display:flex;align-items:center;gap:10px;">
+          <button type="button" onclick="closeDemo(); openMobiProspect();" style="background:#f97316;color:#fff;border:none;border-radius:999px;padding:6px 14px;font-size:0.78rem;font-weight:700;cursor:pointer;">+ Registrar Prospecto</button>
+          <button class="close-btn" onclick="closeDemo()">&times;</button>
+        </div>
       </div>
       <div class="demo-body">
         <div class="demo-brand">
@@ -777,6 +800,15 @@
     }
     function closeDemo() {
       document.getElementById('demoModal').classList.remove('open');
+    }
+    function openMobiProspect() {
+      try {
+        if (window.parent && window.parent !== window) {
+          window.parent.postMessage({ type: 'MOBI_OPEN_PROSPECT_MODAL' }, '*');
+        }
+      } catch (e) {
+        console.warn('No se pudo abrir modal de prospecto Mobi:', e);
+      }
     }
     const catalog = {
       mesa: {
