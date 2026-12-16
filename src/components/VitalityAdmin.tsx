@@ -35,6 +35,7 @@ import {
   loginWithGoogle,
   logoutUser,
   getUserProfile,
+  getAllCrmUsers,
   getStoredAccessToken,
   setStoredAccessToken,
   handleRedirectAuth
@@ -1432,14 +1433,69 @@ export const VitalityAdmin: React.FC<Props> = ({ leads, onClose, onUpdateLead, o
   const [isSyncingContacts, setIsSyncingContacts] = useState<boolean>(false);
   const [onlyUnsavedContacts, setOnlyUnsavedContacts] = useState<boolean>(false);
 
+  const [crmUsersList, setCrmUsersList] = useState<CrmUserProfile[]>([]);
+
+  const currentEmailLower = (currentUser?.email || '').toLowerCase();
+  const isUltraAdminUser = Boolean(
+    userProfile?.role === 'ultra_admin' ||
+    currentEmailLower === 'mipropiadinastia@gmail.com'
+  );
+  const isSuperAdminUser = Boolean(
+    userProfile?.role === 'superadmin' ||
+    currentEmailLower.includes('r.olaizola') ||
+    currentEmailLower.includes('ricfel')
+  );
+  const isPrivilegedAdmin = isUltraAdminUser || isSuperAdminUser;
+
+  // Cargar lista completa de vendedores registrados en Firestore para admins (UltraAdmin y SuperAdmin / Ricfel)
+  useEffect(() => {
+    if (!currentUser || !isPrivilegedAdmin) return;
+    let active = true;
+    getAllCrmUsers()
+      .then((users) => {
+        if (active) setCrmUsersList(users);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [currentUser, isPrivilegedAdmin]);
+
+  // Lista unificada y deduplicada de todos los vendedores accesibles para SuperAdmin / UltraAdmin
+  const availableReps = React.useMemo(() => {
+    const baseReps = ['Jangel', 'Ric', 'Sami', 'Marce'];
+    const seen = new Set<string>(['jangel', 'jose angel', 'josé angel borges', 'ric', 'ricfel', 'ricfel olaizola', 'sami', 'marce', 'all', 'todos', 'ultra admin (dinastía)', 'asesor vitality', 'asesor comercial', 'usuario']);
+    const extras: string[] = [];
+
+    const tryAdd = (raw?: string | null) => {
+      const name = (raw || '').trim();
+      if (!name) return;
+      const lower = name.toLowerCase();
+      if (seen.has(lower)) return;
+      if (lower.includes('ricfel') || lower.includes('jangel') || lower.includes('jose angel') || lower.includes('josé angel')) return;
+      seen.add(lower);
+      extras.push(name);
+    };
+
+    crmUsersList.forEach((u) => {
+      tryAdd(u.assignedRepName);
+      tryAdd(u.displayName);
+    });
+
+    leads.forEach((l) => {
+      tryAdd((l as any).assignedRep || (l as any).salesRep);
+    });
+
+    return [...baseReps, ...extras];
+  }, [crmUsersList, leads]);
+
   // Sincronizar roles y asignación desde el perfil de Auth Global
   useEffect(() => {
     if (userProfile) {
-      if (userProfile.role === 'ultra_admin') {
+      const emailLower = (userProfile.email || currentUser?.email || '').toLowerCase();
+      const isRicSuper = userProfile.role === 'superadmin' || emailLower.includes('r.olaizola') || emailLower.includes('ricfel');
+      if (userProfile.role === 'ultra_admin' || isRicSuper) {
         setSelectedRep('ALL');
-      } else if (userProfile.assignedRepName === 'Ric' || userProfile.assignedRepName === 'Ricfel') {
-        setSelectedRep('Ric');
-        setActiveTab('Mod Avcn (R)');
       } else if (userProfile.assignedRepName === 'Jangel' || userProfile.assignedRepName === 'Jose Angel') {
         setSelectedRep('Jangel');
         setActiveTab('Prospecc');
@@ -2165,7 +2221,12 @@ export const VitalityAdmin: React.FC<Props> = ({ leads, onClose, onUpdateLead, o
       userProfile.role === 'ultra_admin' ||
       currentUser.email === 'mipropiadinastia@gmail.com'
     );
-    const isPrivileged = userProfile.role === 'superadmin' || isUltraAdmin;
+    const isSuperAdmin = Boolean(
+      userProfile.role === 'superadmin' ||
+      (currentUser.email || '').toLowerCase().includes('r.olaizola') ||
+      (currentUser.email || '').toLowerCase().includes('ricfel')
+    );
+    const isPrivileged = isSuperAdmin || isUltraAdmin;
 
     const getSellerAssignedTabs = (sellerTarget: string, altDisplay?: string, ownerUid?: string) => {
       const target = sellerTarget.trim().toLowerCase();
@@ -2234,7 +2295,7 @@ export const VitalityAdmin: React.FC<Props> = ({ leads, onClose, onUpdateLead, o
       return Array.from(new Set([...myTabs, ...myLeadTabs])).filter(tab => tab !== 'simul');
     }
 
-    if (selectedRep === 'Sami' || selectedRep === 'Marce') {
+    if (selectedRep && selectedRep !== 'ALL' && !isRicIdentity(selectedRep) && !isJangelIdentity(selectedRep)) {
       return getSellerAssignedTabs(selectedRep);
     }
 
@@ -2264,12 +2325,17 @@ export const VitalityAdmin: React.FC<Props> = ({ leads, onClose, onUpdateLead, o
       userProfile.role === 'ultra_admin' ||
       currentUser.email === 'mipropiadinastia@gmail.com'
     );
-    const isPrivileged = userProfile.role === 'superadmin' || isUltraAdmin;
+    const isSuperAdmin = Boolean(
+      userProfile.role === 'superadmin' ||
+      (currentUser.email || '').toLowerCase().includes('r.olaizola') ||
+      (currentUser.email || '').toLowerCase().includes('ricfel')
+    );
+    const isPrivileged = isSuperAdmin || isUltraAdmin;
     const repName = (userProfile.assignedRepName || '').trim().toLowerCase();
     const disp = (userProfile.displayName || '').trim().toLowerCase();
     const isJangelAccount = isJangelIdentity(repName) || isJangelIdentity(disp);
     const isSellerView = isPrivileged
-      ? (selectedRep === 'Sami' || selectedRep === 'Marce')
+      ? Boolean(selectedRep && selectedRep !== 'ALL' && !isRicIdentity(selectedRep) && !isJangelIdentity(selectedRep))
       : !isJangelAccount;
 
     if (isSellerView && activeTab !== '__ALL__' && !visibleTabs.includes(activeTab)) {
@@ -2286,7 +2352,12 @@ export const VitalityAdmin: React.FC<Props> = ({ leads, onClose, onUpdateLead, o
       userProfile.role === 'ultra_admin' ||
       currentUser.email === 'mipropiadinastia@gmail.com'
     );
-    const isPrivileged = userProfile.role === 'superadmin' || isUltraAdmin;
+    const isSuperAdmin = Boolean(
+      userProfile.role === 'superadmin' ||
+      (currentUser.email || '').toLowerCase().includes('r.olaizola') ||
+      (currentUser.email || '').toLowerCase().includes('ricfel')
+    );
+    const isPrivileged = isSuperAdmin || isUltraAdmin;
 
     let baseList: LeadData[] = [];
     if (!isPrivileged) {
@@ -2737,20 +2808,51 @@ export const VitalityAdmin: React.FC<Props> = ({ leads, onClose, onUpdateLead, o
             </button>
           )}
 
-          {/* Selector de Vista de Asesor / Consolidado (Exclusivo UltraAdmin) — Botones ovalados al lado del usuario */}
-          {Boolean(currentUser && (userProfile?.role === 'ultra_admin' || currentUser.email === 'mipropiadinastia@gmail.com')) && (
-            <div style={{ display: 'flex', alignItems: 'center', gap: '4px', flexShrink: 0 }}>
+          {/* Selector de Vista de Asesor / Consolidado (UltraAdmin y SuperAdmin / Ricfel) — Botones ovalados al lado del usuario */}
+          {Boolean(currentUser && isPrivilegedAdmin) && (
+            <div style={{ display: 'flex', alignItems: 'center', gap: '4px', flexShrink: 0, overflowX: 'auto', maxWidth: '100%' }}>
               {[
                 { key: 'ALL', label: 'Todos', activeBg: isDark ? '#3B82F6' : '#004D99', activeBorder: '#60A5FA', isActive: selectedRep === 'ALL' },
-                { key: 'Jangel', label: 'Jangel', activeBg: isDark ? '#3B82F6' : '#004D99', activeBorder: '#60A5FA', isActive: selectedRep === 'Jangel' || selectedRep === 'Jose Angel' },
-                { key: 'Ric', label: 'Ric', activeBg: isDark ? '#F59E0B' : '#D97706', activeBorder: '#FBBF24', isActive: selectedRep === 'Ric' || selectedRep === 'Ricfel' },
-                { key: 'Sami', label: 'Sami', activeBg: '#6D28D9', activeBorder: '#A78BFA', isActive: selectedRep === 'Sami' },
-                { key: 'Marce', label: 'Marce', activeBg: '#BE185D', activeBorder: '#F472B6', isActive: selectedRep === 'Marce' }
+                ...availableReps.map((repName) => {
+                  const isJangel = isJangelIdentity(repName);
+                  const isRic = isRicIdentity(repName);
+                  const lower = repName.toLowerCase();
+                  let activeBg = '#0F766E';
+                  let activeBorder = '#2DD4BF';
+                  if (isJangel) {
+                    activeBg = isDark ? '#3B82F6' : '#004D99';
+                    activeBorder = '#60A5FA';
+                  } else if (isRic) {
+                    activeBg = isDark ? '#F59E0B' : '#D97706';
+                    activeBorder = '#FBBF24';
+                  } else if (lower === 'sami') {
+                    activeBg = '#6D28D9';
+                    activeBorder = '#A78BFA';
+                  } else if (lower === 'marce') {
+                    activeBg = '#BE185D';
+                    activeBorder = '#F472B6';
+                  }
+                  const isActive = isJangel
+                    ? (selectedRep === 'Jangel' || selectedRep === 'Jose Angel')
+                    : isRic
+                    ? (selectedRep === 'Ric' || selectedRep === 'Ricfel')
+                    : selectedRep.toLowerCase() === lower;
+                  return {
+                    key: repName,
+                    label: repName,
+                    activeBg,
+                    activeBorder,
+                    isActive
+                  };
+                })
               ].map((rep) => (
                 <button
                   key={rep.key}
                   type="button"
-                  onClick={() => setSelectedRep(rep.key as AdminRep)}
+                  onClick={() => {
+                    setSelectedRep(rep.key as AdminRep);
+                    try { localStorage.setItem(LS_ACTIVE_ADMIN_REP, rep.key); } catch {}
+                  }}
                   style={{
                     background: rep.isActive ? rep.activeBg : (isDark ? '#1E293B' : '#FFFFFF'),
                     color: rep.isActive ? '#FFFFFF' : (isDark ? '#CBD5E1' : '#334155'),
@@ -4348,11 +4450,17 @@ export const VitalityAdmin: React.FC<Props> = ({ leads, onClose, onUpdateLead, o
       {viewMode === 'calendar' && (
         <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', background: isDark ? '#0F172A' : '#FFFFFF', borderRadius: '10px 10px 0 0', overflow: 'hidden', border: isDark ? '1px solid #1E293B' : '1px solid #CBD5E1', borderBottom: 'none' }}>
           <VitalityCalendarView
-            leads={leads}
+            leads={isPrivilegedAdmin ? leads.filter(l => isUltraAdminUser || getLeadSheetTab(l) !== 'simul') : repLeads}
             isDark={isDark}
             currentUserEmail={currentUser?.email || undefined}
             userRole={userProfile?.role}
             currentUserName={userProfile?.displayName || userProfile?.assignedRepName || undefined}
+            selectedRep={selectedRep}
+            onSelectRep={(rep) => {
+              setSelectedRep(rep);
+              try { localStorage.setItem(LS_ACTIVE_ADMIN_REP, rep); } catch {}
+            }}
+            availableReps={availableReps}
             onConnectGoogle={handleGoogleLogin}
           />
         </div>

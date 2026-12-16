@@ -132,10 +132,19 @@ export const FormDemoView: React.FC = () => {
       }
       const endDateTime = new Date(startDateTime.getTime() + duracionMinutos * 60 * 1000);
 
+      const chosenAsesor = asesor || userProfile?.displayName || 'Asesor Vitality';
+      const matchedAdvisorUser = crmUsers.find((u) => {
+        const target = chosenAsesor.trim().toLowerCase();
+        return (
+          (u.displayName || '').trim().toLowerCase() === target ||
+          (u.assignedRepName || '').trim().toLowerCase() === target
+        );
+      });
+
       await addDoc(collection(db, 'citas_agenda'), {
         tipoCita,
-        asesor: asesor || userProfile?.displayName || 'Asesor Vitality',
-        asesorEmail: currentUser?.email || '',
+        asesor: chosenAsesor,
+        asesorEmail: matchedAdvisorUser?.email || currentUser?.email || '',
         cliente: cliente.trim(),
         celular: celular.trim(),
         direccion: direccion.trim(),
@@ -281,7 +290,11 @@ export const FormDemoView: React.FC = () => {
                 <label className="block text-[11px] sm:text-xs font-bold text-slate-700 mb-1">
                   Asesor / Ejecutivo
                 </label>
-                {(userProfile?.role === 'superadmin' || userProfile?.role === 'ultra_admin') ? (
+                {(userProfile?.role === 'superadmin' ||
+                  userProfile?.role === 'ultra_admin' ||
+                  (currentUser?.email || '').toLowerCase() === 'mipropiadinastia@gmail.com' ||
+                  (currentUser?.email || '').toLowerCase().includes('r.olaizola') ||
+                  (currentUser?.email || '').toLowerCase().includes('ricfel')) ? (
                   <select
                     value={asesor}
                     onChange={(e) => setAsesor(e.target.value)}

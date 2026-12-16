@@ -10,9 +10,9 @@ import {
   getCachedCalendarEvents
 } from '@/services/calendarService';
 import { getStoredAccessToken, UserRole } from '@/services/authService';
-import { LeadData } from '@/data/leadTypes';
+import { LeadData, AdminRep } from '@/data/leadTypes';
 import { db } from '@/firebase/firebaseClient';
-import { collection, onSnapshot, deleteDoc, doc, updateDoc } from 'firebase/firestore';
+import { collection, onSnapshot, deleteDoc, doc, addDoc, serverTimestamp } from 'firebase/firestore';
 
 interface VitalityCalendarViewProps {
   leads: LeadData[];
@@ -21,14 +21,98 @@ interface VitalityCalendarViewProps {
   currentUserEmail?: string;
   userRole?: UserRole;
   currentUserName?: string;
+  selectedRep?: AdminRep;
+  onSelectRep?: (rep: AdminRep) => void;
+  availableReps?: string[];
 }
 
 interface CitaAgendaEvent extends GoogleCalendarEvent {
   _source?: 'citas_agenda' | 'google';
   _citaDocId?: string;
   _asesor?: string;
+  _asesorEmail?: string;
   _tipoCita?: 'demo' | 'socio';
 }
+
+const isRicAlias = (val?: string) => {
+  const n = (val || '').trim().toLowerCase();
+  return n === 'ric' || n === 'ricfel' || n.includes('ricfel') || n.includes('r.olaizola');
+};
+
+const isJangelAlias = (val?: string) => {
+  const n = (val || '').trim().toLowerCase();
+  return n === 'jangel' || n === 'jose angel' || n === 'josé angel' || n.includes('jangel') || n.includes('jose angel') || n.includes('josé angel');
+};
+
+const normalizeRepLabel = (raw?: string): string => {
+  const clean = (raw || '').trim();
+  if (!clean) return '';
+  if (isRicAlias(clean)) return 'Ric';
+  if (isJangelAlias(clean)) return 'Jangel';
+  return clean;
+};
+
+const matchesRepFilter = (repFilter: string, advisorName?: string, advisorEmail?: string): boolean => {
+  if (!repFilter || repFilter === 'ALL') return true;
+  const f = repFilter.trim().toLowerCase();
+  const aName = (advisorName || '').trim().toLowerCase();
+  const aEmail = (advisorEmail || '').trim().toLowerCase();
+
+  if (isRicAlias(f)) {
+    return isRicAlias(aName) || isRicAlias(aEmail);
+  }
+  if (isJangelAlias(f)) {
+    return isJangelAlias(aName) || aEmail.includes('jangelborges');
+  }
+  return aName === f || aName.includes(f) || (f.length >= 3 && aEmail.includes(f));
+};
+
+const getRepPalette = (advisorName: string | undefined, isDark: boolean) => {
+  const n = (advisorName || '').trim().toLowerCase();
+  if (isRicAlias(n)) {
+    return {
+      bg: isDark ? 'linear-gradient(135deg, #78350F, #B45309)' : 'linear-gradient(135deg, #FFFBEB, #FEF3C7)',
+      border: isDark ? '#F59E0B' : '#FCD34D',
+      accent: '#D97706',
+      title: isDark ? '#FFFFFF' : '#92400E',
+      sub: isDark ? '#FDE68A' : '#B45309'
+    };
+  }
+  if (isJangelAlias(n)) {
+    return {
+      bg: isDark ? 'linear-gradient(135deg, #1E3A8A, #1D4ED8)' : 'linear-gradient(135deg, #EFF6FF, #DBEAFE)',
+      border: isDark ? '#3B82F6' : '#93C5FD',
+      accent: '#2563EB',
+      title: isDark ? '#FFFFFF' : '#1E3A8A',
+      sub: isDark ? '#BFDBFE' : '#1D4ED8'
+    };
+  }
+  if (n.includes('sami')) {
+    return {
+      bg: isDark ? 'linear-gradient(135deg, #4C1D95, #6D28D9)' : 'linear-gradient(135deg, #F5F3FF, #EDE9FE)',
+      border: isDark ? '#8B5CF6' : '#C4B5FD',
+      accent: '#7C3AED',
+      title: isDark ? '#FFFFFF' : '#4C1D95',
+      sub: isDark ? '#DDD6FE' : '#6D28D9'
+    };
+  }
+  if (n.includes('marce')) {
+    return {
+      bg: isDark ? 'linear-gradient(135deg, #831843, #BE185D)' : 'linear-gradient(135deg, #FDF2F8, #FCE7F3)',
+      border: isDark ? '#EC4899' : '#F9A8D4',
+      accent: '#DB2777',
+      title: isDark ? '#FFFFFF' : '#831843',
+      sub: isDark ? '#FBCFE8' : '#BE185D'
+    };
+  }
+  return {
+    bg: isDark ? 'linear-gradient(135deg, #134E4A, #0F766E)' : 'linear-gradient(135deg, #F0FDFA, #CCFBF1)',
+    border: isDark ? '#14B8A6' : '#5EEAD4',
+    accent: '#0D9488',
+    title: isDark ? '#FFFFFF' : '#115E59',
+    sub: isDark ? '#99F6E4' : '#0F766E'
+  };
+};
 
 const HOURS = Array.from({ length: 15 }, (_, i) => i + 7); // 7:00 AM a 9:00 PM
 const DAYS_ES = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'];
@@ -43,8 +127,29 @@ export const VitalityCalendarView: React.FC<VitalityCalendarViewProps> = ({
   onConnectGoogle,
   currentUserEmail,
   userRole,
-  currentUserName
+  currentUserName,
+  selectedRep,
+  onSelectRep,
+  availableReps
 }) => {
+  const emailLower = (currentUserEmail || '').toLowerCase();
+  const isAdmin = Boolean(
+    userRole === 'superadmin' ||
+    userRole === 'ultra_admin' ||
+    emailLower === 'mipropiadinastia@gmail.com' ||
+    emailLower.includes('r.olaizola') ||
+    emailLower.includes('ricfel')
+  );
+
+  const [localRepFilter, setLocalRepFilter] = useState<AdminRep>(selectedRep || 'ALL');
+  const activeRepFilter: AdminRep = selectedRep !== undefined ? selectedRep : localRepFilter;
+
+  const handleChangeRepFilter = (rep: AdminRep) => {
+    setLocalRepFilter(rep);
+    if (onSelectRep) {
+      onSelectRep(rep);
+    }
+  };
   const [currentWeekStart, setCurrentWeekStart] = useState<Date>(() => {
     const now = new Date();
     const day = now.getDay();
@@ -67,6 +172,7 @@ export const VitalityCalendarView: React.FC<VitalityCalendarViewProps> = ({
   const [createTitle, setCreateTitle] = useState<string>('');
   const [createDesc, setCreateDesc] = useState<string>('');
   const [createLocation, setCreateLocation] = useState<string>('');
+  const [createAsesor, setCreateAsesor] = useState<string>('');
   const [selectedLeadId, setSelectedLeadId] = useState<string>('');
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
 
@@ -145,7 +251,6 @@ export const VitalityCalendarView: React.FC<VitalityCalendarViewProps> = ({
 
   // Suscripción en tiempo real a 'citas_agenda' (citas agendadas por asesores desde Gestión de Citas)
   useEffect(() => {
-    const isAdmin = userRole === 'superadmin' || userRole === 'ultra_admin';
     const colRef = collection(db, 'citas_agenda');
     const unsub = onSnapshot(
       colRef,
@@ -156,10 +261,10 @@ export const VitalityCalendarView: React.FC<VitalityCalendarViewProps> = ({
           const advisorEmail = (d.asesorEmail || '').toLowerCase();
           const advisorName = (d.asesor || '').trim();
 
-          // Si no es admin, mostrar únicamente sus propias citas agendadas
+          // Si no es admin (SuperAdmin / UltraAdmin), mostrar únicamente sus propias citas agendadas
           if (!isAdmin) {
             const matchesEmail = currentUserEmail && advisorEmail === currentUserEmail.toLowerCase();
-            const matchesName = currentUserName && advisorName.toLowerCase() === currentUserName.toLowerCase();
+            const matchesName = currentUserName && matchesRepFilter(currentUserName, advisorName, advisorEmail);
             if (!matchesEmail && !matchesName) return;
           }
 
@@ -190,6 +295,7 @@ export const VitalityCalendarView: React.FC<VitalityCalendarViewProps> = ({
             _source: 'citas_agenda',
             _citaDocId: docSnap.id,
             _asesor: advisorName,
+            _asesorEmail: advisorEmail,
             _tipoCita: tipo
           });
         });
@@ -200,12 +306,49 @@ export const VitalityCalendarView: React.FC<VitalityCalendarViewProps> = ({
       }
     );
     return () => unsub();
-  }, [userRole, currentUserEmail, currentUserName]);
+  }, [isAdmin, currentUserEmail, currentUserName]);
 
-  // Combinar eventos de Google Calendar + citas de asesores en Firestore (sin duplicar si ya están en Google Calendar)
+  // Lista completa de vendedores para el filtro del calendario (SuperAdmin / UltraAdmin)
+  const calendarRepOptions = useMemo(() => {
+    const base = availableReps && availableReps.length > 0 ? availableReps : ['Jangel', 'Ric', 'Sami', 'Marce'];
+    const seen = new Set<string>();
+    const result: string[] = [];
+
+    const addOpt = (raw?: string) => {
+      const norm = normalizeRepLabel(raw);
+      if (!norm) return;
+      const lower = norm.toLowerCase();
+      if (lower === 'all' || lower === 'todos' || lower === 'asesor vitality' || lower === 'asesor comercial' || lower === 'ultra admin (dinastía)') return;
+      if (seen.has(lower)) return;
+      seen.add(lower);
+      result.push(norm);
+    };
+
+    base.forEach(addOpt);
+    citasEvents.forEach((ev) => addOpt(ev._asesor));
+    return result;
+  }, [availableReps, citasEvents]);
+
+  // Combinar eventos de Google Calendar + citas de asesores en Firestore (filtrando por vendedor cuando un admin elige uno específico)
   const mergedEvents = useMemo<CitaAgendaEvent[]>(() => {
-    const googleEvs: CitaAgendaEvent[] = events.map(ev => ({ ...ev, _source: 'google' }));
-    const extraCitas = citasEvents.filter(cita => {
+    const isViewingOwnOrAll =
+      !isAdmin ||
+      activeRepFilter === 'ALL' ||
+      matchesRepFilter(activeRepFilter, currentUserName, currentUserEmail);
+
+    const googleEvs: CitaAgendaEvent[] = events
+      .filter((ev) => {
+        if (isViewingOwnOrAll) return true;
+        const text = `${ev.summary || ''} ${ev.description || ''}`.toLowerCase();
+        return matchesRepFilter(activeRepFilter, text, text);
+      })
+      .map(ev => ({ ...ev, _source: 'google' }));
+
+    const filteredCitas = isAdmin && activeRepFilter !== 'ALL'
+      ? citasEvents.filter((cita) => matchesRepFilter(activeRepFilter, cita._asesor, cita._asesorEmail))
+      : citasEvents;
+
+    const extraCitas = filteredCitas.filter(cita => {
       const citaStartMs = new Date(cita.start.dateTime).getTime();
       const citaSummaryLower = (cita.summary || '').toLowerCase();
       return !googleEvs.some(g => {
@@ -215,7 +358,16 @@ export const VitalityCalendarView: React.FC<VitalityCalendarViewProps> = ({
       });
     });
     return [...googleEvs, ...extraCitas];
-  }, [events, citasEvents]);
+  }, [events, citasEvents, isAdmin, activeRepFilter, currentUserName, currentUserEmail]);
+
+  // Leads filtrados para el selector del modal de agendamiento
+  const modalLeads = useMemo(() => {
+    if (!isAdmin || activeRepFilter === 'ALL') return leads;
+    return leads.filter((l) => {
+      const rep = ((l as any).assignedRep || (l as any).salesRep || '').trim();
+      return matchesRepFilter(activeRepFilter, rep);
+    });
+  }, [leads, isAdmin, activeRepFilter]);
 
   useEffect(() => {
     const handleTokenUpdated = () => {
@@ -257,45 +409,77 @@ export const VitalityCalendarView: React.FC<VitalityCalendarViewProps> = ({
     setCreateEndTime(`${pad(hour + 1)}:00`);
     setCreateTitle('Demo Royal Prestige');
     setCreateDesc('Demostración de cocina y salud Vitality');
+    setCreateAsesor(
+      isAdmin && activeRepFilter !== 'ALL'
+        ? activeRepFilter
+        : normalizeRepLabel(currentUserName) || 'Ric'
+    );
     setSelectedLeadId('');
     setIsCreateModalOpen(true);
   };
 
   const handleSaveNewEvent = async (e: React.FormEvent) => {
     e.preventDefault();
-    const token = getStoredAccessToken();
-    if (!token) {
-      alert('Debes conectar tu cuenta de Google.');
-      return;
-    }
 
     if (!createTitle || !createDate || !createStartTime || !createEndTime) return;
 
     setIsSubmitting(true);
     try {
-      const startIso = new Date(`${createDate}T${createStartTime}:00`).toISOString();
-      const endIso = new Date(`${createDate}T${createEndTime}:00`).toISOString();
+      const startDateObj = new Date(`${createDate}T${createStartTime}:00`);
+      const endDateObj = new Date(`${createDate}T${createEndTime}:00`);
+      const startIso = startDateObj.toISOString();
+      const endIso = endDateObj.toISOString();
+      const duracionMinutos = Math.max(15, Math.round((endDateObj.getTime() - startDateObj.getTime()) / 60000));
+
+      const assignedAdvisor = (isAdmin ? createAsesor : currentUserName) || currentUserName || 'Asesor Vitality';
 
       let finalDesc = createDesc;
+      let leadPhone = '';
       if (selectedLeadId) {
         const lead = leads.find((l) => l.id === selectedLeadId);
         if (lead) {
+          leadPhone = lead.celular || '';
           finalDesc += `\n\nLead Asociado:\nNombre: ${lead.nombreMadre}\nTeléfono: ${lead.celular}\nDistrito: ${lead.distrito}`;
         }
       }
 
-      const created = await createCalendarEvent(token, {
-        summary: createTitle,
-        description: finalDesc,
-        location: createLocation,
+      // 1. Registrar en Firestore 'citas_agenda' para que sea visible en toda la gestión del equipo
+      await addDoc(collection(db, 'citas_agenda'), {
+        tipoCita: createTitle.toLowerCase().includes('socio') ? 'socio' : 'demo',
+        asesor: assignedAdvisor,
+        asesorEmail: matchesRepFilter(assignedAdvisor, currentUserName, currentUserEmail) ? (currentUserEmail || '') : '',
+        cliente: createTitle.replace(/^Demo:\s*/i, '').trim(),
+        celular: leadPhone,
+        direccion: createLocation.trim(),
+        fecha: createDate,
+        hora: createStartTime,
+        duracionMinutos,
         startIso,
-        endIso
+        endIso,
+        observaciones: finalDesc.trim(),
+        createdAt: serverTimestamp()
       });
 
-      setEvents((prev) => [...prev, created]);
+      // 2. Sincronizar también con Google Calendar si hay token disponible
+      const token = getStoredAccessToken();
+      if (token) {
+        try {
+          const created = await createCalendarEvent(token, {
+            summary: `${createTitle} (${assignedAdvisor})`,
+            description: finalDesc,
+            location: createLocation,
+            startIso,
+            endIso
+          });
+          setEvents((prev) => [...prev, created]);
+        } catch (calErr: any) {
+          console.warn('Advertencia creando evento en Google Calendar:', calErr);
+        }
+      }
+
       setIsCreateModalOpen(false);
     } catch (err: any) {
-      alert(`Error creando evento en Google Calendar: ${err?.message}`);
+      alert(`Error creando evento en el calendario: ${err?.message}`);
     } finally {
       setIsSubmitting(false);
     }
@@ -510,6 +694,54 @@ export const VitalityCalendarView: React.FC<VitalityCalendarViewProps> = ({
           <span style={{ fontSize: '0.88rem', fontWeight: 800, color: isDark ? '#60A5FA' : '#004D99' }}>
             {MONTHS_ES[weekDays[0].getMonth()]} {weekDays[0].getFullYear()}
           </span>
+
+          {/* Filtro por Vendedor en Calendario (SuperAdmin / Ricfel y UltraAdmin) */}
+          {isAdmin && (
+            <div style={{ display: 'flex', alignItems: 'center', gap: '4px', flexWrap: 'wrap', marginLeft: '4px' }}>
+              <button
+                type="button"
+                onClick={() => handleChangeRepFilter('ALL')}
+                style={{
+                  background: activeRepFilter === 'ALL' ? (isDark ? '#3B82F6' : '#004D99') : (isDark ? '#1E293B' : '#F1F5F9'),
+                  color: activeRepFilter === 'ALL' ? '#FFFFFF' : (isDark ? '#CBD5E1' : '#334155'),
+                  border: activeRepFilter === 'ALL' ? '1px solid #60A5FA' : (isDark ? '1px solid #334155' : '1px solid #CBD5E1'),
+                  borderRadius: '16px',
+                  padding: '3px 9px',
+                  fontSize: '0.7rem',
+                  fontWeight: activeRepFilter === 'ALL' ? 800 : 600,
+                  cursor: 'pointer',
+                  whiteSpace: 'nowrap'
+                }}
+              >
+                Todos ({citasEvents.length})
+              </button>
+              {calendarRepOptions.map((repName) => {
+                const isSelected = activeRepFilter !== 'ALL' && matchesRepFilter(activeRepFilter, repName);
+                const repCount = citasEvents.filter((c) => matchesRepFilter(repName, c._asesor, c._asesorEmail)).length;
+                const palette = getRepPalette(repName, isDark);
+                return (
+                  <button
+                    key={repName}
+                    type="button"
+                    onClick={() => handleChangeRepFilter(repName as AdminRep)}
+                    style={{
+                      background: isSelected ? palette.accent : (isDark ? '#1E293B' : '#F8FAFC'),
+                      color: isSelected ? '#FFFFFF' : (isDark ? '#CBD5E1' : '#334155'),
+                      border: isSelected ? `1px solid ${palette.border}` : (isDark ? '1px solid #334155' : '1px solid #CBD5E1'),
+                      borderRadius: '16px',
+                      padding: '3px 9px',
+                      fontSize: '0.7rem',
+                      fontWeight: isSelected ? 800 : 600,
+                      cursor: 'pointer',
+                      whiteSpace: 'nowrap'
+                    }}
+                  >
+                    {repName}{repCount > 0 ? ` (${repCount})` : ''}
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
@@ -747,6 +979,7 @@ export const VitalityCalendarView: React.FC<VitalityCalendarViewProps> = ({
 
                   const isBeingMoved = draggedEvent?.event.id === ev.id && draggedEvent.type === 'move';
                   const isCitaAgenda = ev._source === 'citas_agenda';
+                  const citaPalette = isCitaAgenda ? getRepPalette(ev._asesor, isDark) : null;
 
                   return (
                     <div
@@ -760,12 +993,12 @@ export const VitalityCalendarView: React.FC<VitalityCalendarViewProps> = ({
                         left: '4px',
                         right: '4px',
                         height: `${heightPx}px`,
-                        background: isCitaAgenda
-                          ? (isDark ? 'linear-gradient(135deg, #4C1D95, #6D28D9)' : 'linear-gradient(135deg, #F5F3FF, #EDE9FE)')
+                        background: isCitaAgenda && citaPalette
+                          ? citaPalette.bg
                           : (isDark ? 'linear-gradient(135deg, #1E3A8A, #2563EB)' : 'linear-gradient(135deg, #EFF6FF, #DBEAFE)'),
-                        borderLeft: isCitaAgenda ? '4px solid #7C3AED' : '4px solid #2563EB',
-                        border: isCitaAgenda
-                          ? (isDark ? '1px solid #8B5CF6' : '1px solid #C4B5FD')
+                        borderLeft: isCitaAgenda && citaPalette ? `4px solid ${citaPalette.accent}` : '4px solid #2563EB',
+                        border: isCitaAgenda && citaPalette
+                          ? `1px solid ${citaPalette.border}`
                           : (isDark ? '1px solid #3B82F6' : '1px solid #93C5FD'),
                         borderLeftWidth: '4px',
                         borderRadius: '6px',
@@ -786,15 +1019,16 @@ export const VitalityCalendarView: React.FC<VitalityCalendarViewProps> = ({
                           style={{
                             fontSize: '0.74rem',
                             fontWeight: 800,
-                            color: isCitaAgenda ? (isDark ? '#FFFFFF' : '#4C1D95') : (isDark ? '#FFFFFF' : '#1E3A8A'),
+                            color: isCitaAgenda && citaPalette ? citaPalette.title : (isDark ? '#FFFFFF' : '#1E3A8A'),
                             whiteSpace: 'nowrap',
                             overflow: 'hidden',
-                            textOverflow: 'ellipsis'
+                            textOverflow: 'ellipsis',
+                            paddingRight: '14px'
                           }}
                         >
                           {ev.summary}
                         </div>
-                        <div style={{ fontSize: '0.65rem', color: isCitaAgenda ? (isDark ? '#DDD6FE' : '#6D28D9') : (isDark ? '#93C5FD' : '#3B82F6'), fontWeight: 600 }}>
+                        <div style={{ fontSize: '0.65rem', color: isCitaAgenda && citaPalette ? citaPalette.sub : (isDark ? '#93C5FD' : '#3B82F6'), fontWeight: 600 }}>
                           {evStart.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} - {evEnd.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
                         </div>
                       </div>
@@ -907,6 +1141,34 @@ export const VitalityCalendarView: React.FC<VitalityCalendarViewProps> = ({
                 />
               </div>
 
+              {/* Selector de Vendedor / Asesor (Solo SuperAdmin / UltraAdmin) */}
+              {isAdmin && (
+                <div>
+                  <label style={{ fontSize: '0.75rem', fontWeight: 700, color: isDark ? '#CBD5E1' : '#475569' }}>
+                    Asesor / Vendedor Asignado:
+                  </label>
+                  <select
+                    value={createAsesor}
+                    onChange={(e) => setCreateAsesor(e.target.value)}
+                    style={{
+                      width: '100%',
+                      padding: '8px 12px',
+                      borderRadius: '8px',
+                      border: isDark ? '1px solid #334155' : '1px solid #CBD5E1',
+                      background: isDark ? '#1E293B' : '#FFFFFF',
+                      color: isDark ? '#F8FAFC' : '#0F172A',
+                      fontSize: '0.85rem'
+                    }}
+                  >
+                    {calendarRepOptions.map((rep) => (
+                      <option key={rep} value={rep}>
+                        {rep}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
               {/* Vincular con un Lead existente */}
               <div>
                 <label style={{ fontSize: '0.75rem', fontWeight: 700, color: isDark ? '#CBD5E1' : '#475569' }}>
@@ -916,7 +1178,7 @@ export const VitalityCalendarView: React.FC<VitalityCalendarViewProps> = ({
                   value={selectedLeadId}
                   onChange={(e) => {
                     setSelectedLeadId(e.target.value);
-                    const sel = leads.find((l) => l.id === e.target.value);
+                    const sel = modalLeads.find((l) => l.id === e.target.value);
                     if (sel) {
                       setCreateTitle(`Demo: ${sel.nombreMadre}`);
                       setCreateLocation(sel.distrito || '');
@@ -933,7 +1195,7 @@ export const VitalityCalendarView: React.FC<VitalityCalendarViewProps> = ({
                   }}
                 >
                   <option value="">-- Sin vincular lead --</option>
-                  {leads.map((l) => (
+                  {modalLeads.map((l) => (
                     <option key={l.id} value={l.id}>
                       {l.nombreMadre} ({l.celular}) - {l.distrito || 'Sin distrito'}
                     </option>
