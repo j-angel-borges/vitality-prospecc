@@ -19,6 +19,8 @@ export function LeadWizard() {
   const [currentStep, setCurrentStep] = useState<Step>("welcome")
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false)
   const [formData, setFormData] = useState<LeadData>({
+    firstName: "",
+    lastName: "",
     fullName: "",
     phoneNumber: "",
     district: "",
@@ -81,11 +83,25 @@ export function LeadWizard() {
   const nextStep = (step: Step) => setCurrentStep(step)
   
   const updateFormData = (data: Partial<LeadData>) => {
-    setFormData(prev => ({ ...prev, ...data }))
+    setFormData(prev => {
+      const next: LeadData = { ...prev, ...data }
+      if (
+        (data.firstName !== undefined || data.lastName !== undefined) &&
+        data.fullName === undefined
+      ) {
+        next.fullName = [next.firstName, next.lastName]
+          .map(s => (s || '').trim())
+          .filter(Boolean)
+          .join(' ')
+      }
+      return next
+    })
   }
 
   const resetWizard = () => {
     setFormData({
+      firstName: "",
+      lastName: "",
       fullName: "",
       phoneNumber: "",
       district: "",

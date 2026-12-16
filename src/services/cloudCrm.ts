@@ -137,7 +137,12 @@ export function subscribeToCloudLeads(callback: (leads: LeadData[]) => void): ()
           preguntaCondicional: data.preguntaCondicional || '',
           respuestaCondicional: data.respuestaCondicional || '',
           interesSolucion: data.interesSolucion || '',
-          nombreMadre: data.nombreMadre || data.fullName || '',
+          firstName: data.firstName || '',
+          nombreMadre:
+            data.nombreMadre ||
+            data.fullName ||
+            [data.firstName, data.apellido || data.lastName].filter(Boolean).join(' ') ||
+            '',
           celular: data.celular || data.phoneNumber || '',
           distrito: data.distrito || data.district || '',
           observaciones: data.observaciones || data.notes || '',
@@ -149,7 +154,7 @@ export function subscribeToCloudLeads(callback: (leads: LeadData[]) => void): ()
           salesRep: data.salesRep || 'Jose Angel',
           tipoLead: data.tipoLead || 'cliente',
           numeroCliente: data.numeroCliente || '',
-          apellido: data.apellido || '',
+          apellido: data.apellido || data.lastName || '',
           provincia: data.provincia || '',
           direccion: data.direccion || '',
           informacionCuenta: data.informacionCuenta || '',
@@ -185,8 +190,19 @@ export function subscribeToCloudLeads(callback: (leads: LeadData[]) => void): ()
 
 export async function saveCloudLead(lead: LeadData): Promise<void> {
   const docRef = fsDoc(firestoreDb, LEADS_COLLECTION, lead.id);
+  const cleanFirstName = typeof lead.firstName === 'string' ? lead.firstName.trim() : lead.firstName;
+  const cleanApellido = typeof lead.apellido === 'string' ? lead.apellido.trim() : lead.apellido;
+  const computedNombreMadre =
+    (lead.nombreMadre || '').trim() ||
+    [cleanFirstName, cleanApellido].filter(Boolean).join(' ');
+  const normalizedLead: LeadData = {
+    ...lead,
+    ...(cleanFirstName !== undefined ? { firstName: cleanFirstName } : {}),
+    ...(cleanApellido !== undefined ? { apellido: cleanApellido } : {}),
+    nombreMadre: computedNombreMadre,
+  };
   const sanitizedLead = Object.fromEntries(
-    Object.entries(lead).filter(([, v]) => v !== undefined)
+    Object.entries(normalizedLead).filter(([, v]) => v !== undefined)
   );
   await fsSetDoc(
     docRef,
