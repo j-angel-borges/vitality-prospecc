@@ -9,7 +9,9 @@ import {
   loginWithGoogle as serviceLoginWithGoogle,
   logoutUser as serviceLogoutUser,
   completeNewUserRegistration,
-  handleRedirectAuth
+  handleRedirectAuth,
+  updateUserWhatsAppNumber,
+  getSuggestedWhatsAppForUser
 } from '@/services/authService';
 
 const LS_AUTH_PROFILE_CACHE = 'vitality_auth_profile_cache_v3';
@@ -20,6 +22,9 @@ export interface AuthContextType {
   isAuthLoading: boolean;
   loginWithGoogle: (customAdvisorName?: string) => Promise<{ user: User; profile: CrmUserProfile }>;
   completeUsernameSetup: (chosenName: string) => Promise<CrmUserProfile | null>;
+  updateMyWhatsAppNumber: (rawPhone: string) => Promise<{ whatsappNumber: string; whatsappDisplay: string }>;
+  effectiveWhatsAppNumber: string;
+  effectiveWhatsAppDisplay: string;
   logout: () => Promise<void>;
   isLoginModalOpen: boolean;
   loginModalReason: string;
@@ -123,6 +128,69 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return saved;
   };
 
+  const suggestedWa = userProfile
+    ? getSuggestedWhatsAppForUser(userProfile.email, userProfile.assignedRepName)
+    : null;
+  const effectiveWhatsAppNumber = userProfile?.whatsappNumber || suggestedWa?.normalized || '';
+  const effectiveWhatsAppDisplay = userProfile?.whatsappDisplay || suggestedWa?.display || '';
+
+  // Sincronizar automáticamente la configuración del operador hacia la extensión Chrome vitality-ws-dispatcher
+  useEffect(() => {
+    if (typeof window === 'undefined' || !userProfile) return;
+    const syncToExtension = () => {
+      try {
+        window.postMessage(
+          {
+            type: 'VITALITY_SYNC_OPERATOR_CONFIG',
+            payload: {
+              uid: userProfile.uid,
+              email: userProfile.email,
+              displayName: userProfile.displayName || userProfile.assignedRepName || 'Operador Vitality',
+              role: userProfile.role,
+              expectedSenderPhone: effectiveWhatsAppNumber,
+              expectedSenderDisplay: effectiveWhatsAppDisplay
+            }
+          },
+          '*'
+        );
+      } catch (_) {}
+    };
+    syncToExtension();
+    const timer = window.setInterval(syncToExtension, 12000);
+    return () => window.clearInterval(timer);
+  }, [userProfile, effectiveWhatsAppNumber, effectiveWhatsAppDisplay]);
+
+  const handleUpdateMyWhatsAppNumber = async (rawPhone: string) => {
+    if (!currentUser) {
+      throw new Error('Debes iniciar sesión antes de vincular tu número de WhatsApp.');
+    }
+    const updated = await updateUserWhatsAppNumber(currentUser.uid, rawPhone);
+    if (userProfile) {
+      updateCachedProfile({
+        ...userProfile,
+        whatsappNumber: updated.whatsappNumber,
+        whatsappDisplay: updated.whatsappDisplay
+      });
+    }
+    try {
+      window.postMessage(
+        {
+          type: 'VITALITY_SYNC_OPERATOR_CONFIG',
+          payload: {
+            uid: currentUser.uid,
+            email: currentUser.email || '',
+            displayName: userProfile?.displayName || currentUser.displayName || 'Operador Vitality',
+            role: userProfile?.role || 'sales_rep',
+            expectedSenderPhone: updated.whatsappNumber,
+            expectedSenderDisplay: updated.whatsappDisplay
+          }
+        },
+        '*'
+      );
+    } catch (_) {}
+    return updated;
+  };
+
   const handleLogout = async () => {
     setIsAuthLoading(true);
     try {
@@ -155,6 +223,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         isAuthLoading,
         loginWithGoogle: handleLogin,
         completeUsernameSetup: handleCompleteUsernameSetup,
+        updateMyWhatsAppNumber: handleUpdateMyWhatsAppNumber,
+        effectiveWhatsAppNumber,
+        effectiveWhatsAppDisplay,
         logout: handleLogout,
         isLoginModalOpen,
         loginModalReason,

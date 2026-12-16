@@ -15,9 +15,29 @@ import { LeadData } from '@/data/leadTypes';
 
 export const CAMPAIGNS_COLLECTION = 'whatsapp_campaigns';
 export const OUTBOX_COLLECTION = 'whatsapp_outbox';
+export const CONVERSATIONS_COLLECTION = 'whatsapp_conversations';
 
-export type OutboxStatus = 'pending' | 'dispatched' | 'replied' | 'cancelled';
+export type OutboxStatus = 'pending' | 'dispatched' | 'replied' | 'cancelled' | 'failed';
 export type CampaignStatus = 'active' | 'scheduled' | 'paused' | 'completed' | 'cancelled';
+
+export interface ConversationEntry {
+  id: string;
+  phoneNormalized: string;
+  leadId?: string;
+  leadName?: string;
+  direction: 'outbound' | 'inbound' | 'note';
+  timestamp: number;
+  channel: 'whatsapp_extension' | 'wa_me' | 'manual';
+  text: string;
+  campaignId?: string;
+  campaignName?: string;
+  senderUid?: string;
+  senderEmail?: string;
+  senderName?: string;
+  senderPhone?: string;
+  hasMedia?: boolean;
+  kpiTag?: string;
+}
 
 export interface FollowUpStep {
   id: string;
@@ -33,7 +53,7 @@ export interface FollowUpStep {
 export interface WhatsAppCampaign {
   id: string;
   name: string;
-  audienceSource: string; // e.g. "Expo M (JA)", "__MANUAL__", "__ALL__"
+  audienceSource: string; // e.g. "Prospecc", "__MANUAL__", "__ALL__"
   selectedLeadIds: string[];
   initialMessage: string;
   followUps: FollowUpStep[];
@@ -44,6 +64,11 @@ export interface WhatsAppCampaign {
   jitterMaxSec: number; // default 110
   dailyBatchLimit: number; // default 35
   status: CampaignStatus;
+  senderUid?: string;
+  senderEmail?: string;
+  senderName?: string;
+  senderPhone?: string; // ej. "51942575425"
+  senderDisplay?: string; // ej. "+51 942 575 425"
   totalContacts: number;
   totalMessagesQueued: number;
   stats: {
@@ -74,12 +99,19 @@ export interface WhatsAppOutboxItem {
   attachments?: Array<{ id?: string; name: string; type: string; size: number; dataUrl: string }>;
   stopOnReply: boolean;
   status: OutboxStatus;
+  senderUid?: string;
+  senderEmail?: string;
+  senderName?: string;
+  senderPhone?: string;
+  senderDisplay?: string;
   jitterSec: number;
   batchDayIndex: number;
   scheduledFor: number; // epoch ms
   dispatchedAt?: number | null;
   repliedAt?: number | null;
   cancelledAt?: number | null;
+  failedAt?: number | null;
+  errorReason?: string;
   replySnippet?: string;
   createdAt: number;
   updatedAt: number;
@@ -211,14 +243,19 @@ export function extractLeadNames(lead: Partial<LeadData>): {
 }
 
 /**
- * Reemplaza variables dinámicas {First Name}, {Display Name}, {Phone}, {Distrito}, {Origen}
+ * Reemplaza variables dinámicas {First Name}, {Display Name}, {Phone}, {Distrito}, {Origen}, {Asesor}
  * Garantiza CERO marcas de agua (sin "Powered by blueticks.co")
  */
-export function renderDynamicMessage(template: string, lead: Partial<LeadData>): string {
+export function renderDynamicMessage(
+  template: string,
+  lead: Partial<LeadData>,
+  senderName?: string
+): string {
   const { firstName, displayName } = extractLeadNames(lead);
   const phoneInfo = normalizePeruPhone(lead.celular);
   const distrito = (lead.distrito || 'Lima').replace(/,+$/, '').trim();
-  const origen = (lead.sheetTab || 'Expo Maternidad').replace(/\s*\(.*?\)\s*/g, '').trim();
+  const origen = (lead.sheetTab || 'Prospecc').replace(/\s*\(.*?\)\s*/g, '').trim();
+  const asesor = (senderName || lead.salesRep || 'Vitality').trim();
 
   let rendered = (template || '')
     .replace(/\{First Name\}/gi, firstName)
@@ -226,6 +263,7 @@ export function renderDynamicMessage(template: string, lead: Partial<LeadData>):
     .replace(/\{Phone\}/gi, phoneInfo.display || lead.celular || '')
     .replace(/\{Distrito\}/gi, distrito)
     .replace(/\{Origen\}/gi, origen)
+    .replace(/\{Asesor\}/gi, asesor)
     .replace(/Powered by blueticks\.co/gi, '')
     .trim();
 
@@ -266,6 +304,11 @@ export async function createCampaignAndOutbox(params: {
   jitterMinSec?: number;
   jitterMaxSec?: number;
   dailyBatchLimit?: number;
+  senderUid?: string;
+  senderEmail?: string;
+  senderName?: string;
+  senderPhone?: string;
+  senderDisplay?: string;
 }): Promise<{ campaign: WhatsAppCampaign; outboxItems: WhatsAppOutboxItem[] }> {
   const now = Date.now();
   const campaignId = `cmp-${now}-${Math.random().toString(36).slice(2, 7)}`;
@@ -313,14 +356,19 @@ export async function createCampaignAndOutbox(params: {
       displayName,
       phone: phoneInfo.display,
       normalizedPhone: phoneInfo.normalized,
-      sheetTab: lead.sheetTab || 'Expo M (JA)',
+      sheetTab: lead.sheetTab || 'Prospecc',
       distrito: lead.distrito || '',
       stepIndex: 0,
       stepLabel: 'Mensaje Inicial',
-      renderedMessage: renderDynamicMessage(params.initialMessage, lead),
+      renderedMessage: renderDynamicMessage(params.initialMessage, lead, params.senderName),
       attachments: Array.isArray(params.attachments) ? params.attachments : [],
       stopOnReply: params.stopOnReply,
       status: 'pending',
+      senderUid: params.senderUid || '',
+      senderEmail: params.senderEmail || '',
+      senderName: params.senderName || '',
+      senderPhone: params.senderPhone || '',
+      senderDisplay: params.senderDisplay || '',
       jitterSec: Math.round(jitterMs / 1000),
       batchDayIndex: currentDayIndex + 1,
       scheduledFor: initialScheduledFor,
@@ -370,13 +418,18 @@ export async function createCampaignAndOutbox(params: {
         displayName,
         phone: phoneInfo.display,
         normalizedPhone: phoneInfo.normalized,
-        sheetTab: lead.sheetTab || 'Expo M (JA)',
+        sheetTab: lead.sheetTab || 'Prospecc',
         distrito: lead.distrito || '',
         stepIndex: fIdx + 1,
         stepLabel: `Follow-up #${fIdx + 1} (${humanLabel})`,
-        renderedMessage: renderDynamicMessage(fu.messageTemplate, lead),
+        renderedMessage: renderDynamicMessage(fu.messageTemplate, lead, params.senderName),
         stopOnReply: params.stopOnReply,
         status: 'pending',
+        senderUid: params.senderUid || '',
+        senderEmail: params.senderEmail || '',
+        senderName: params.senderName || '',
+        senderPhone: params.senderPhone || '',
+        senderDisplay: params.senderDisplay || '',
         jitterSec: Math.round(followUpJitterMs / 1000),
         batchDayIndex: currentDayIndex + 1,
         scheduledFor: followUpScheduledFor,
@@ -404,6 +457,11 @@ export async function createCampaignAndOutbox(params: {
     jitterMaxSec,
     dailyBatchLimit,
     status: params.timingMode === 'scheduled' && baseStartTime > now + 60000 ? 'scheduled' : 'active',
+    senderUid: params.senderUid || '',
+    senderEmail: params.senderEmail || '',
+    senderName: params.senderName || '',
+    senderPhone: params.senderPhone || '',
+    senderDisplay: params.senderDisplay || '',
     totalContacts: validLeads.length,
     totalMessagesQueued: outboxItems.length,
     stats: {
@@ -639,5 +697,71 @@ export async function deleteCampaignAndOutbox(campaignId: string): Promise<void>
     await Promise.all(deletions);
   } catch (err) {
     console.warn('Error eliminando campaña:', err);
+  }
+}
+
+/**
+ * Suscripción cronológica al historial canónico de conversaciones de un contacto
+ * (preserva el contexto aunque expiren los mensajes temporales de WhatsApp)
+ */
+export function subscribeToContactConversations(
+  phoneNormalized: string,
+  onUpdate: (entries: ConversationEntry[]) => void
+): () => void {
+  const cleanPhone = String(phoneNormalized || '').replace(/\D/g, '');
+  if (!cleanPhone) {
+    onUpdate([]);
+    return () => {};
+  }
+  const q = query(
+    collection(db, CONVERSATIONS_COLLECTION),
+    where('phoneNormalized', '==', cleanPhone)
+  );
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const list: ConversationEntry[] = [];
+      snapshot.forEach((docSnap) => {
+        list.push({ ...(docSnap.data() as ConversationEntry), id: docSnap.id });
+      });
+      list.sort((a, b) => (a.timestamp || 0) - (b.timestamp || 0));
+      onUpdate(list);
+    },
+    () => {
+      onUpdate([]);
+    }
+  );
+}
+
+/**
+ * Agrega un evento canónico al historial de conversación de un contacto en Firestore
+ */
+export async function addContactConversationEntry(
+  entry: Omit<ConversationEntry, 'id'> & { id?: string }
+): Promise<ConversationEntry> {
+  const cleanPhone = String(entry.phoneNormalized || '').replace(/\D/g, '');
+  const id = entry.id || `conv-${cleanPhone}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+  const fullEntry: ConversationEntry = {
+    ...entry,
+    id,
+    phoneNormalized: cleanPhone,
+    timestamp: entry.timestamp || Date.now()
+  };
+  try {
+    await setDoc(doc(db, CONVERSATIONS_COLLECTION, id), fullEntry, { merge: true });
+  } catch (err) {
+    console.warn('Error guardando entrada en whatsapp_conversations:', err);
+  }
+  return fullEntry;
+}
+
+/**
+ * Elimina una entrada puntual del historial de conversaciones
+ */
+export async function deleteContactConversationEntry(entryId: string): Promise<void> {
+  try {
+    await deleteDoc(doc(db, CONVERSATIONS_COLLECTION, entryId));
+  } catch (err) {
+    console.warn('Error eliminando entrada de conversación:', err);
   }
 }

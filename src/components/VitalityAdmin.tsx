@@ -18,6 +18,8 @@ import {
   batchCreateCloudLeads
 } from '@/services/cloudCrm';
 import { TickToolModal } from './TickToolModal';
+import { VitalityContactsView } from './VitalityContactsView';
+import { WhatsAppAccountModal } from './WhatsAppAccountModal';
 import { VitalityCalendarView } from './VitalityCalendarView';
 import { ClientFichaModal } from './ClientFichaModal';
 import { InstallAppButton } from './InstallAppButton';
@@ -1326,7 +1328,17 @@ const ColumnFilterPopover: React.FC<ColumnFilterPopoverProps> = ({
 
 // ─── Main Admin Panel Component ───────────────────────────────────────────────
 export const VitalityAdmin: React.FC<Props> = ({ leads, onClose, onUpdateLead, onDeleteLead }) => {
-  const [viewMode, setViewMode] = useState<'spreadsheet' | 'crm' | 'campaigns' | 'calendar'>('spreadsheet');
+  const [viewMode, setViewMode] = useState<'spreadsheet' | 'crm' | 'campaigns' | 'contacts' | 'calendar'>('spreadsheet');
+  const [isWaAccountModalOpen, setIsWaAccountModalOpen] = useState<boolean>(false);
+  const [waLiveTopbar, setWaLiveTopbar] = useState<{
+    extInstalled: boolean;
+    waConnected: boolean;
+    connectedNumber: string | null;
+  }>({
+    extInstalled: false,
+    waConnected: false,
+    connectedNumber: null
+  });
   const [searchTerm, setSearchTerm] = useState<string>('');
   const [columnFilters, setColumnFilters] = useState<Record<string, string[]>>({});
   const [activeFilterCol, setActiveFilterCol] = useState<string | null>(null);
@@ -1369,8 +1381,50 @@ export const VitalityAdmin: React.FC<Props> = ({ leads, onClose, onUpdateLead, o
     userProfile,
     isAuthLoading,
     loginWithGoogle: authLogin,
+    updateMyWhatsAppNumber,
+    effectiveWhatsAppNumber,
+    effectiveWhatsAppDisplay,
     logout: authLogout
   } = useAuth();
+
+  // Escuchar telemetría EN VIVO de la extensión vitality-ws-dispatcher desde cualquier pestaña del CRM
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onMessage = (e: MessageEvent) => {
+      if (!e.data || typeof e.data !== 'object') return;
+      const { type, state, extensionInstalled } = e.data;
+      if (
+        type === 'VITALITY_TICKTOOL_PONG' ||
+        type === 'Vitality_TICKTOOL_PONG' ||
+        type === 'VITALITY_TICKTOOL_STATUS_UPDATED' ||
+        type === 'Vitality_TICKTOOL_STATUS_UPDATED' ||
+        type === 'VITALITY_WA_LIVE_STATUS'
+      ) {
+        const st = state || e.data.payload || {};
+        setWaLiveTopbar((prev) => ({
+          extInstalled: extensionInstalled !== undefined ? Boolean(extensionInstalled) : true,
+          waConnected: Boolean(st?.waConnected ?? e.data.waConnected ?? prev.waConnected),
+          connectedNumber:
+            st?.accountVerification?.connectedNumber ||
+            st?.connectedNumber ||
+            e.data.connectedNumber ||
+            prev.connectedNumber
+        }));
+      }
+    };
+    window.addEventListener('message', onMessage);
+    const ping = () => {
+      try {
+        window.postMessage({ type: 'VITALITY_TICKTOOL_PING' }, '*');
+      } catch (_) {}
+    };
+    ping();
+    const timer = window.setInterval(ping, 10000);
+    return () => {
+      window.removeEventListener('message', onMessage);
+      window.clearInterval(timer);
+    };
+  }, []);
   const [contactsMap, setContactsMap] = useState<Map<string, GoogleContact>>(() => {
     return createContactsMap(getCachedContacts());
   });
@@ -2555,7 +2609,9 @@ export const VitalityAdmin: React.FC<Props> = ({ leads, onClose, onUpdateLead, o
           {/* Perfil Autenticado con Google o Botón de Ingreso */}
           {currentUser ? (
             <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
-              <div
+              <button
+                type="button"
+                onClick={() => setIsWaAccountModalOpen(true)}
                 style={{
                   display: 'flex',
                   alignItems: 'center',
@@ -2565,9 +2621,10 @@ export const VitalityAdmin: React.FC<Props> = ({ leads, onClose, onUpdateLead, o
                   background: isDark ? '#1E293B' : '#FFFFFF',
                   border: isDark ? '1px solid #334155' : '1px solid #CBD5E1',
                   boxShadow: '0 1px 2px rgba(0,0,0,0.05)',
-                  flexShrink: 0
+                  flexShrink: 0,
+                  cursor: 'pointer'
                 }}
-                title={`Conectado: ${currentUser.email}`}
+                title={`Conectado: ${currentUser.email} | WhatsApp vinculado: ${effectiveWhatsAppDisplay || 'Sin configurar'} (clic para editar)`}
               >
                 {currentUser.photoURL ? (
                   <img
@@ -2580,10 +2637,27 @@ export const VitalityAdmin: React.FC<Props> = ({ leads, onClose, onUpdateLead, o
                     {(currentUser.displayName || currentUser.email || 'U')[0].toUpperCase()}
                   </div>
                 )}
-                <span style={{ fontSize: '0.75rem', fontWeight: 700, color: isDark ? '#F8FAFC' : '#1E293B', paddingRight: '4px', whiteSpace: 'nowrap' }}>
+                <span style={{ fontSize: '0.75rem', fontWeight: 700, color: isDark ? '#F8FAFC' : '#1E293B', whiteSpace: 'nowrap' }}>
                   {currentUser.displayName ? currentUser.displayName.split(' ')[0] : 'Usuario'}
                 </span>
-              </div>
+                <span
+                  style={{
+                    width: '7px',
+                    height: '7px',
+                    borderRadius: '50%',
+                    background: !effectiveWhatsAppNumber
+                      ? '#F59E0B'
+                      : waLiveTopbar.extInstalled && waLiveTopbar.waConnected
+                      ? '#10B981'
+                      : '#94A3B8',
+                    boxShadow: waLiveTopbar.extInstalled && waLiveTopbar.waConnected ? '0 0 6px #10B981' : 'none',
+                    flexShrink: 0
+                  }}
+                />
+                <span style={{ fontSize: '0.66rem', fontWeight: 700, color: effectiveWhatsAppDisplay ? '#059669' : '#D97706', paddingRight: '2px', whiteSpace: 'nowrap' }}>
+                  {effectiveWhatsAppDisplay ? effectiveWhatsAppDisplay.replace('+51 ', '') : 'Vincular WS'}
+                </span>
+              </button>
 
               {/* Sincronizador de Agenda Google Contacts */}
               <button
@@ -2809,6 +2883,33 @@ export const VitalityAdmin: React.FC<Props> = ({ leads, onClose, onUpdateLead, o
                     {selectedLeadIds.length}
                   </span>
                 )}
+              </button>
+              <button
+                onClick={() => setViewMode('contacts')}
+                style={{
+                  border: 'none',
+                  padding: '5px 8px',
+                  borderRadius: '6px',
+                  cursor: 'pointer',
+                  fontWeight: 700,
+                  fontSize: '0.78rem',
+                  background: viewMode === 'contacts' ? '#2563EB' : 'transparent',
+                  color: viewMode === 'contacts' ? '#FFFFFF' : (isDark ? '#60A5FA' : '#1D4ED8'),
+                  boxShadow: viewMode === 'contacts' ? '0 1px 3px rgba(37,99,235,0.28)' : 'none',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '5px',
+                  transition: 'all 0.15s ease'
+                }}
+                title="Guardar contactos en Google Contacts o iOS vCard (.vcf)"
+              >
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+                  <circle cx="9" cy="7" r="4" />
+                  <path d="M19 8v6" />
+                  <path d="M22 11h-6" />
+                </svg>
+                <span className="hidden sm:inline">Contactos</span>
               </button>
               <button
                 onClick={() => setViewMode('calendar')}
@@ -4260,13 +4361,36 @@ export const VitalityAdmin: React.FC<Props> = ({ leads, onClose, onUpdateLead, o
         <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', background: '#FFFFFF', borderRadius: '10px 10px 0 0', overflow: 'hidden', border: '1px solid #CBD5E1', borderBottom: 'none' }}>
           <TickToolModal
             leads={leads}
-            sheetTabs={sheetTabs}
+            filteredLeads={filteredLeads}
+            sheetTabs={visibleTabs}
             preselectedLeadIds={selectedLeadIds}
-            initialSourceTab={activeTab === '__ALL__' ? 'Expo M (JA)' : activeTab}
+            initialSourceTab={activeTab === '__ALL__' ? (visibleTabs[0] || DEFAULT_SHEET_TABS[0]) : activeTab}
             activeSourceTab={activeTab}
             isStandalone={true}
+            isDark={isDark}
+            currentUserProfile={userProfile}
+            effectiveWhatsAppNumber={effectiveWhatsAppNumber}
+            effectiveWhatsAppDisplay={effectiveWhatsAppDisplay}
+            onOpenWhatsAppAccountModal={() => setIsWaAccountModalOpen(true)}
             onClose={() => setViewMode('spreadsheet')}
             onAddManualLead={onUpdateLead}
+          />
+        </div>
+      )}
+
+      {/* ── VIEW 5: GUARDAR CONTACTOS (Google Contacts API + iOS vCard) ───── */}
+      {viewMode === 'contacts' && (
+        <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', background: isDark ? '#0B1120' : '#FFFFFF', borderRadius: '10px 10px 0 0', overflow: 'hidden', border: isDark ? '1px solid #1E293B' : '1px solid #CBD5E1', borderBottom: 'none' }}>
+          <VitalityContactsView
+            isOpen={true}
+            isStandalone={true}
+            leads={filteredLeads}
+            preselectedLeadIds={selectedLeadIds}
+            activeTab={activeTab}
+            isDark={isDark}
+            currentUserEmail={currentUser?.email || null}
+            getMergedLead={(lead) => ({ ...lead, ...(localEdits[lead.id] || {}) })}
+            onClose={() => setViewMode('spreadsheet')}
           />
         </div>
       )}
@@ -5102,6 +5226,20 @@ export const VitalityAdmin: React.FC<Props> = ({ leads, onClose, onUpdateLead, o
 
     {/* Botón Flotante Vitality para volver al Hub Central */}
     <FloatingHubHomeButton position="bottom-right" />
+
+    {/* Modal de Vinculación de Número Principal WhatsApp Web por Sesión */}
+    <WhatsAppAccountModal
+      isOpen={isWaAccountModalOpen}
+      onClose={() => setIsWaAccountModalOpen(false)}
+      userProfile={userProfile}
+      currentWhatsAppNumber={effectiveWhatsAppNumber}
+      currentWhatsAppDisplay={effectiveWhatsAppDisplay}
+      detectedExtensionNumber={waLiveTopbar.connectedNumber}
+      waConnected={waLiveTopbar.waConnected}
+      extensionInstalled={waLiveTopbar.extInstalled}
+      isDark={isDark}
+      onSaveNumber={updateMyWhatsAppNumber}
+    />
 
     <PortalModal
       isOpen={isPortalOpen}

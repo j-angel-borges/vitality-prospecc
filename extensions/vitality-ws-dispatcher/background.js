@@ -14,8 +14,20 @@
  *    en Firestore y abortar (`cancelled`) cualquier follow-up pendiente para ese número.
  */
 
+const EXTENSION_VERSION = '2.0.0';
 const FIRESTORE_PROJECTS = ['studio-4949838222-b0ffc'];
 const DEFAULT_DAILY_LIMIT = 100;
+const MIN_MASS_DISPATCH_GAP_MS = 45000; // Hard-lock anti-ráfaga para envíos masivos
+
+const VITALITY_HUB_URL_PATTERNS = [
+  'https://vitality-erp.web.app/*',
+  'https://vitality-erp.firebaseapp.com/*',
+  'https://vitality-prospecc.web.app/*',
+  'https://vitality-prospecc.firebaseapp.com/*',
+  'https://studio-4949838222-b0ffc.web.app/*',
+  'https://studio-4949838222-b0ffc.firebaseapp.com/*',
+  'http://localhost:*/*'
+];
 
 // Identifica si un ítem es un envío directo/manual o prueba 1-a-1 (no penalizado por límite masivo)
 function isDirectOrManualItem(item) {
@@ -37,29 +49,37 @@ function isDirectOrManualItem(item) {
 const ALARM_POLL_OUTBOX = 'vitality_ticktool_poll_outbox';
 const ALARM_NEXT_DISPATCH = 'vitality_ticktool_next_dispatch';
 
-// ─── Blindaje de Cuenta Telefónica Oficial de Vitality (+51 942 575 253) ───────
-const VITALITY_OFFICIAL_NUMBER_9DIGITS = '942575253';
-const VITALITY_OFFICIAL_NUMBER_FULL = '51942575253';
-const VITALITY_OFFICIAL_NUMBER_DISPLAY = '+51 942 575 253';
+// ─── Identidad Dinámica de Cuenta WhatsApp por Sesión de Vitality ERP ──────────
+function normalizeDigits(phone) {
+  return String(phone || '').replace(/\D/g, '');
+}
 
-function isVitalityOfficialNumber(phone) {
-  if (!phone) return false;
-  const clean = String(phone).replace(/\D/g, '');
-  return (
-    clean === VITALITY_OFFICIAL_NUMBER_9DIGITS ||
-    clean === VITALITY_OFFICIAL_NUMBER_FULL ||
-    clean.endsWith(VITALITY_OFFICIAL_NUMBER_9DIGITS)
+function phonesMatchLast9(phoneA, phoneB) {
+  const a = normalizeDigits(phoneA);
+  const b = normalizeDigits(phoneB);
+  if (!a || !b) return false;
+  if (a === b) return true;
+  if (a.length >= 9 && b.length >= 9) {
+    return a.slice(-9) === b.slice(-9);
+  }
+  return false;
+}
+
+function isItemEligibleForAccount(item, state) {
+  if (!item) return false;
+  const itemSender = normalizeDigits(item.senderPhone);
+  if (!itemSender) return true; // Retrocompatibilidad con ítems antiguos sin senderPhone
+  const activeNumber = normalizeDigits(
+    state.connectedNumber || state.accountVerification?.connectedNumber || state.expectedSenderPhone
   );
+  if (!activeNumber) return true;
+  return phonesMatchLast9(itemSender, activeNumber);
 }
 
 async function broadcastToVitalityHubTabs(payload) {
   try {
     const tabs = await chrome.tabs.query({
-      url: [
-        'https://vitality-prospecc.web.app/*',
-        'https://vitality-prospecc.firebaseapp.com/*',
-        'http://localhost:*/*'
-      ]
+      url: VITALITY_HUB_URL_PATTERNS
     });
     for (const t of tabs) {
       if (t.id) {
@@ -69,31 +89,19 @@ async function broadcastToVitalityHubTabs(payload) {
   } catch (_) {}
 }
 
-
-// ─── PARADA DE EMERGENCIA Y PURGA INMEDIATA DE COLA LOCAL ──────────────────
-try {
-  chrome.storage.local.get(['outboxQueue', 'isPaused'], (data) => {
-    try {
-      const queue = Array.isArray(data?.outboxQueue) ? data.outboxQueue : [];
-      const purged = queue.map(item => {
-        if (item && item.status === 'pending') {
-          return {
-            ...item,
-            status: 'cancelled',
-            cancelledAt: new Date().toISOString(),
-            cancelReason: 'Campaña pausada o anulada por el usuario'
-          };
-        }
-        return item;
-      });
-      chrome.storage.local.set({
-        isPaused: true,
-        nextDispatchAt: null,
-        outboxQueue: purged
-      });
-    } catch (_) {}
-  });
-} catch (_) {}
+async function broadcastLiveStatusSnapshot() {
+  try {
+    const state = await getDispatcherState();
+    await broadcastToVitalityHubTabs({
+      type: 'VITALITY_WA_LIVE_STATUS',
+      extensionInstalled: true,
+      extensionVersion: EXTENSION_VERSION,
+      waConnected: state.waConnected,
+      connectedNumber: state.connectedNumber || state.accountVerification?.connectedNumber || null,
+      state
+    });
+  } catch (_) {}
+}
 
 // ─── Función Crítica de Jitter Obligatorio (45s a 110s) ──────────────────────
 function computeMandatoryJitterDelay(minSec = 45, maxSec = 110) {
@@ -134,6 +142,14 @@ async function getDispatcherState() {
   const data = await chrome.storage.local.get([
     'isPaused',
     'waConnected',
+    'connectedNumber',
+    'lastHeartbeatAt',
+    'expectedSenderPhone',
+    'expectedSenderDisplay',
+    'expectedSenderEmail',
+    'expectedSenderUid',
+    'expectedSenderName',
+    'accountVerification',
     'activeCampaignName',
     'activeCampaignId',
     'dailyDispatchedCount',
@@ -159,9 +175,18 @@ async function getDispatcherState() {
   }
 
   return {
-    isPaused: data.isPaused !== undefined ? Boolean(data.isPaused) : true,
+    extensionVersion: EXTENSION_VERSION,
+    isPaused: data.isPaused !== undefined ? Boolean(data.isPaused) : false,
     waConnected: Boolean(data.waConnected),
-    activeCampaignName: data.activeCampaignName || 'Campaña Expo Maternidad / Vitality Prospecc',
+    connectedNumber: data.connectedNumber || data.accountVerification?.connectedNumber || null,
+    lastHeartbeatAt: data.lastHeartbeatAt || null,
+    expectedSenderPhone: data.expectedSenderPhone || '',
+    expectedSenderDisplay: data.expectedSenderDisplay || '',
+    expectedSenderEmail: data.expectedSenderEmail || '',
+    expectedSenderUid: data.expectedSenderUid || '',
+    expectedSenderName: data.expectedSenderName || '',
+    accountVerification: data.accountVerification || null,
+    activeCampaignName: data.activeCampaignName || 'Vitality ERP Dispatcher',
     activeCampaignId: data.activeCampaignId || '',
     dailyDispatchedCount,
     dailyDateKey: today,
@@ -406,15 +431,85 @@ async function patchFirestoreOutboxStatus(itemId, status, extraFields = {}, proj
   }
 }
 
-// ─── Verificación de Pestañas Abiertas de WhatsApp Web ───────────────────────
-async function checkWhatsAppWebConnection() {
+// ─── Registro Canónico en `whatsapp_conversations` (Firestore REST) ──────────
+async function logConversationEntryToFirestore(item, direction = 'outbound', extraText = '') {
+  if (!item) return;
+  const cleanPhone = normalizeDigits(item.phoneE164 || item.normalizedPhone || item.phoneDisplay || item.phone);
+  if (!cleanPhone) return;
+  const nowMs = Date.now();
+  const docId = `conv-${cleanPhone}-${nowMs}-${Math.random().toString(36).slice(2, 6)}`;
+  const proj = item._projectId || FIRESTORE_PROJECTS[0];
+  const fields = {
+    id: { stringValue: docId },
+    phoneNormalized: { stringValue: cleanPhone },
+    leadId: { stringValue: String(item.leadId || '') },
+    leadName: { stringValue: String(item.leadName || item.displayName || '') },
+    direction: { stringValue: direction },
+    timestamp: { integerValue: String(nowMs) },
+    channel: { stringValue: 'whatsapp_extension' },
+    text: { stringValue: String(extraText || item.renderedMessage || item.messageBody || '') },
+    campaignId: { stringValue: String(item.campaignId || '') },
+    campaignName: { stringValue: String(item.campaignName || '') },
+    senderUid: { stringValue: String(item.senderUid || '') },
+    senderEmail: { stringValue: String(item.senderEmail || '') },
+    senderName: { stringValue: String(item.senderName || '') },
+    senderPhone: { stringValue: String(item.senderPhone || '') },
+    hasMedia: { booleanValue: Boolean(Array.isArray(item.attachments) && item.attachments.length > 0) }
+  };
+  try {
+    const url = `https://firestore.googleapis.com/v1/projects/${proj}/databases/(default)/documents/whatsapp_conversations/${encodeURIComponent(docId)}`;
+    await fetch(url, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ fields })
+    });
+  } catch (_) {}
+}
+
+// ─── Verificación de Pestañas Abiertas de WhatsApp Web + Identidad EN VIVO ───
+async function checkWhatsAppWebConnection(probeIdentity = true) {
   try {
     const tabs = await chrome.tabs.query({ url: 'https://web.whatsapp.com/*' });
-    const connected = tabs && tabs.length > 0;
-    await chrome.storage.local.set({ waConnected: connected });
-    return { connected, tab: connected ? tabs[0] : null };
+    const hasTab = Boolean(tabs && tabs.length > 0);
+    const activeTab = hasTab ? tabs[0] : null;
+    const state = await getDispatcherState();
+    let waConnected = hasTab;
+    let connectedNumber = state.connectedNumber || null;
+    let accountVerification = state.accountVerification || null;
+
+    if (!hasTab) {
+      waConnected = false;
+      connectedNumber = null;
+      accountVerification = {
+        isAuthorized: false,
+        connectedNumber: null,
+        expectedNumber: state.expectedSenderPhone || null,
+        reason: 'NOT_CONNECTED',
+        message: 'Abre web.whatsapp.com en este navegador.'
+      };
+    } else if (probeIdentity && activeTab?.id) {
+      try {
+        const res = await chrome.tabs.sendMessage(activeTab.id, {
+          type: 'TICKTOOL_CHECK_ACCOUNT_IDENTITY',
+          expectedPhone: state.expectedSenderPhone || ''
+        });
+        if (res && res.accountVerification) {
+          accountVerification = res.accountVerification;
+          connectedNumber = res.accountVerification.connectedNumber || null;
+          waConnected = res.sessionLoggedIn !== undefined ? Boolean(res.sessionLoggedIn) : Boolean(connectedNumber);
+        }
+      } catch (_) {}
+    }
+
+    await chrome.storage.local.set({
+      waConnected,
+      connectedNumber,
+      accountVerification,
+      lastHeartbeatAt: Date.now()
+    });
+    return { connected: waConnected, tab: activeTab, connectedNumber, accountVerification };
   } catch (e) {
-    return { connected: false, tab: null };
+    return { connected: false, tab: null, connectedNumber: null, accountVerification: null };
   }
 }
 
@@ -427,19 +522,16 @@ async function scheduleNextDispatchIfIdle(forceImmediate = false) {
     return;
   }
 
-  // Si se alcanzo el limite diario, verificar si hay envios directos o manuales prioritarios
-  if (state.dailyDispatchedCount >= state.dailyLimit && !forceImmediate) {
-    const nextIsDirect = isDirectOrManualItem(pendingItems[0]);
-    if (!nextIsDirect) {
-      console.log([TickTool SW] Límite de lote diario alcanzado (/). Cola masiva en espera.);
-      await chrome.alarms.clear(ALARM_NEXT_DISPATCH);
-      return;
-    }
-  }
-
   const nowMs = Date.now();
   const pendingItems = state.outboxQueue
-    .filter(item => item.status === 'pending' && !dispatchedOutboxIdsMemory.has(item.id))
+    .filter(item => {
+      if (!item || item.status !== 'pending') return false;
+      if (dispatchedOutboxIdsMemory.has(item.id)) return false;
+      if (inFlightOutboxIdsMemory.has(item.id)) return false;
+      const cStatus = String(item.campaignStatus || '').toLowerCase();
+      if (cStatus === 'paused' || cStatus === 'cancelled') return false;
+      return isItemEligibleForAccount(item, state);
+    })
     .sort((a, b) => parseScheduledTimeMs(a.scheduledFor) - parseScheduledTimeMs(b.scheduledFor));
 
   if (pendingItems.length === 0) {
@@ -448,18 +540,36 @@ async function scheduleNextDispatchIfIdle(forceImmediate = false) {
     return;
   }
 
+  // Si se alcanzó el límite diario, verificar si hay envíos directos o manuales prioritarios
+  if (state.dailyDispatchedCount >= state.dailyLimit && !forceImmediate) {
+    const nextIsDirect = isDirectOrManualItem(pendingItems[0]);
+    if (!nextIsDirect) {
+      console.log(`[TickTool SW] Límite de lote diario alcanzado (${state.dailyDispatchedCount}/${state.dailyLimit}). Cola masiva en espera.`);
+      await chrome.alarms.clear(ALARM_NEXT_DISPATCH);
+      return;
+    }
+  }
+
   const nextItem = pendingItems[0];
   const itemSchedMs = parseScheduledTimeMs(nextItem.scheduledFor);
 
-  // Si es forzado inmediato o su hora programada ya llegó (o está a menos de 3s), despachar en 400ms
   let delayMs;
   if (forceImmediate && itemSchedMs <= nowMs + 5000) {
     delayMs = 400;
   } else if (itemSchedMs > nowMs + 1500) {
     delayMs = itemSchedMs - nowMs;
   } else {
-    // Si ya está vencido, despachar con espaciado humano y seguro (4.5 a 7.5s) para que WhatsApp Web asiente el chat
     delayMs = 4500 + Math.floor(Math.random() * 3000);
+  }
+
+  // Hard-lock anti-ráfaga para campañas masivas
+  if (!isDirectOrManualItem(nextItem) && state.lastDispatchedAt) {
+    const lastMs = parseScheduledTimeMs(state.lastDispatchedAt);
+    const elapsed = nowMs - lastMs;
+    if (elapsed >= 0 && elapsed < MIN_MASS_DISPATCH_GAP_MS) {
+      const remainingGap = MIN_MASS_DISPATCH_GAP_MS - elapsed;
+      if (delayMs < remainingGap) delayMs = remainingGap;
+    }
   }
 
   const nextRunTime = nowMs + delayMs;
@@ -476,7 +586,6 @@ async function scheduleNextDispatchIfIdle(forceImmediate = false) {
     when: nextRunTime
   });
 
-  // Respaldo de precisión sub-minuto para esperas cortas (ej. 1 min o 5 min) mientras el SW esté activo
   if (preciseFollowUpTimerId) {
     clearTimeout(preciseFollowUpTimerId);
     preciseFollowUpTimerId = null;
@@ -494,8 +603,9 @@ let preciseFollowUpTimerId = null;
 // ─── Candado Anti-Duplicados en Memoria del Service Worker ───────────────────
 let isProcessingDispatchLock = false;
 const dispatchedOutboxIdsMemory = new Set();
+const inFlightOutboxIdsMemory = new Set();
 
-// ─── Ejecución Silenciosa de Envío en WhatsApp Web ───────────────────────────
+// ─── Ejecución Silenciosa de Envío en WhatsApp Web (Confirmación Real Post-Envío) ─
 async function processNextOutboxItem(forceAnyPending = false) {
   if (isProcessingDispatchLock) {
     return { ok: false, reason: 'ALREADY_PROCESSING' };
@@ -504,23 +614,40 @@ async function processNextOutboxItem(forceAnyPending = false) {
 
   try {
     const state = await getDispatcherState();
-    if (state.isPaused) return { ok: false, reason: 'PAUSED' };
+    if (state.isPaused) {
+      await chrome.alarms.clear(ALARM_NEXT_DISPATCH);
+      return { ok: false, reason: 'PAUSED' };
+    }
 
     const nowMs = Date.now();
 
-    // Candado de seguridad: si hay un mensaje en vuelo activo en la pestaña (y no han pasado más de 32s),
-    // no enviar otro en paralelo; esperar a que el actual culmine y re-programar.
+    // Candado de seguridad: esperar si hay un envío en vuelo activo (< 75s)
     const { inFlightDispatch } = await chrome.storage.local.get(['inFlightDispatch']);
-    if (inFlightDispatch && inFlightDispatch.startedAt && nowMs - new Date(inFlightDispatch.startedAt).getTime() < 32000) {
-      await scheduleNextDispatchIfIdle(false);
+    if (inFlightDispatch && inFlightDispatch.startedAt && nowMs - new Date(inFlightDispatch.startedAt).getTime() < 75000) {
+      await chrome.alarms.clear(ALARM_NEXT_DISPATCH);
+      await chrome.alarms.create(ALARM_NEXT_DISPATCH, { when: nowMs + 6000 });
+      if (preciseFollowUpTimerId) clearTimeout(preciseFollowUpTimerId);
+      preciseFollowUpTimerId = setTimeout(() => {
+        preciseFollowUpTimerId = null;
+        processNextOutboxItem(false);
+      }, 6000);
       return { ok: false, reason: 'IN_FLIGHT_BUSY' };
+    } else if (inFlightDispatch && inFlightDispatch.outboxId) {
+      inFlightOutboxIdsMemory.delete(inFlightDispatch.outboxId);
+      await chrome.storage.local.remove(['inFlightDispatch']);
     }
+
     const pendingSorted = state.outboxQueue
-      .filter(item => item.status === 'pending' && !dispatchedOutboxIdsMemory.has(item.id))
+      .filter(item => {
+        if (!item || item.status !== 'pending') return false;
+        if (dispatchedOutboxIdsMemory.has(item.id)) return false;
+        if (inFlightOutboxIdsMemory.has(item.id)) return false;
+        const cStatus = String(item.campaignStatus || '').toLowerCase();
+        if (cStatus === 'paused' || cStatus === 'cancelled') return false;
+        return isItemEligibleForAccount(item, state);
+      })
       .sort((a, b) => parseScheduledTimeMs(a.scheduledFor) - parseScheduledTimeMs(b.scheduledFor));
 
-    // NUNCA enviar por adelantado un Follow-up (stepOrder/stepIndex > 0) ni un mensaje programado a futuro (> 5s)
-    // aunque forceAnyPending sea true: solo el paso 0 listo para salir ahora debe despacharse de inmediato.
     const readyItems = pendingSorted.filter(item => {
       const schedMs = parseScheduledTimeMs(item.scheduledFor);
       const stepNum = Number(item.stepOrder ?? item.stepIndex ?? 0);
@@ -539,54 +666,57 @@ async function processNextOutboxItem(forceAnyPending = false) {
       return { ok: false, reason: 'NO_READY_ITEMS' };
     }
 
-    // Si alcanzó límite diario, solo permitir si es forzado o si es ítem directo/manual
     const isDirect = isDirectOrManualItem(nextItem);
     if (state.dailyDispatchedCount >= state.dailyLimit && !forceAnyPending && !isDirect) {
       return { ok: false, reason: 'DAILY_LIMIT_REACHED' };
     }
 
-    // Marcar el ID como en proceso y como 'dispatched' ANTES de enviar el mensaje a la pestaña
-    // para que ningún otro evento concurrente pueda volver a tomar este mismo ítem.
-    dispatchedOutboxIdsMemory.add(nextItem.id);
-    const dispatchedAt = new Date().toISOString();
-    await markLocalAndCloudStatus(
-      nextItem.id,
-      'dispatched',
-      { dispatchedAt, watermarkFree: true },
-      nextItem._projectId
-    );
+    // Hard-lock anti-ráfaga para campañas masivas (respetar >= 45s entre mensajes consecutivos)
+    if (!isDirect && !forceAnyPending && state.lastDispatchedAt) {
+      const lastMs = parseScheduledTimeMs(state.lastDispatchedAt);
+      if (nowMs - lastMs < MIN_MASS_DISPATCH_GAP_MS) {
+        await scheduleNextDispatchIfIdle(false);
+        return { ok: false, reason: 'ANTI_BURST_COOLDOWN' };
+      }
+    }
 
-    // Asegurar texto 100% libre de marca de agua
     const cleanMessage = stripAnyWatermark(nextItem.messageBody || nextItem.renderedMessage);
-    const cleanPhone = String(nextItem.phoneE164 || nextItem.phoneDisplay || nextItem.phone || '').replace(/\D/g, '');
+    const cleanPhone = normalizeDigits(nextItem.phoneE164 || nextItem.normalizedPhone || nextItem.phoneDisplay || nextItem.phone);
     const contactName = nextItem.leadName || nextItem.contactName || '';
     const attachments = getFullAttachmentsForItem(nextItem);
 
     if ((!cleanPhone && !contactName) || (!cleanMessage && attachments.length === 0)) {
       await markLocalAndCloudStatus(nextItem.id, 'cancelled', {
         cancelReason: 'Teléfono/contacto o mensaje inválido'
-      });
+      }, nextItem._projectId);
+      await scheduleNextDispatchIfIdle(false);
       return { ok: false, reason: 'INVALID_ITEM' };
     }
 
-    // ── BLINDAJE PRE-ENVÍO: Validar cuenta oficial Vitality (+51 942 575 253) ──
-    const { connected, tab } = await checkWhatsAppWebConnection();
+    // ── COMPUERTA DE IDENTIDAD DINÁMICA POR SESIÓN ──
+    const expectedPhone = normalizeDigits(nextItem.senderPhone || state.expectedSenderPhone);
+    const { connected, tab } = await checkWhatsAppWebConnection(true);
     let targetTab = tab;
 
     if (connected && targetTab) {
       try {
         const idCheck = await chrome.tabs.sendMessage(targetTab.id, {
-          type: 'TICKTOOL_CHECK_ACCOUNT_IDENTITY'
+          type: 'TICKTOOL_CHECK_ACCOUNT_IDENTITY',
+          expectedPhone
         });
         if (idCheck && idCheck.accountVerification) {
           const auth = idCheck.accountVerification;
-          await chrome.storage.local.set({ accountVerification: auth });
+          await chrome.storage.local.set({
+            accountVerification: auth,
+            connectedNumber: auth.connectedNumber || null
+          });
           if (!auth.isAuthorized && auth.reason === 'UNAUTHORIZED_ACCOUNT') {
-            console.error('[TickTool SW] BLOQUEO PRE-ENVÍO: Sesión incorrecta de WhatsApp:', auth.connectedNumber);
+            console.error('[TickTool SW] BLOQUEO PRE-ENVÍO: Cuenta no coincide:', auth.connectedNumber, 'vs esperado:', expectedPhone);
             await chrome.storage.local.set({ isPaused: true });
-            broadcastToVitalityHubTabs({
+            await broadcastToVitalityHubTabs({
               type: 'VITALITY_ACCOUNT_SECURITY_ALERT',
               connectedNumber: auth.connectedNumber,
+              expectedNumber: expectedPhone,
               reason: 'UNAUTHORIZED_ACCOUNT',
               message: auth.message
             });
@@ -594,9 +724,13 @@ async function processNextOutboxItem(forceAnyPending = false) {
             return { ok: false, reason: 'UNAUTHORIZED_ACCOUNT', connectedNumber: auth.connectedNumber };
           }
         }
-      } catch (err) {}
+      } catch (_) {}
     }
 
+    // IMPORTANTE: NO marcar como 'dispatched' aquí. Solo marcar en vuelo (inFlight)
+    // hasta que content.js confirme que WhatsApp Web envió el mensaje realmente (TICKTOOL_INFLIGHT_COMPLETED).
+    inFlightOutboxIdsMemory.add(nextItem.id);
+    const startedAtIso = new Date().toISOString();
 
     const inFlightPayload = {
       outboxId: nextItem.id,
@@ -605,11 +739,11 @@ async function processNextOutboxItem(forceAnyPending = false) {
       message: cleanMessage,
       attachments,
       mode: nextItem.mode || (cleanPhone ? 'PHONE_URL' : 'SEARCH_CONTACT_NAME'),
+      expectedSenderPhone: expectedPhone,
       projectId: nextItem._projectId || 'studio-4949838222-b0ffc',
-      startedAt: dispatchedAt
+      startedAt: startedAtIso
     };
 
-    // Guardar solo versión ligera en storage para no saturar si hay video pesado
     await chrome.storage.local.set({
       inFlightDispatch: {
         ...inFlightPayload,
@@ -624,11 +758,35 @@ async function processNextOutboxItem(forceAnyPending = false) {
     if (!connected || !targetTab) {
       targetTab = await chrome.tabs.create({ url: sendUrl, active: true });
     } else {
+      // Activar pestaña de WhatsApp Web para evitar Chrome Intensive Wake Up Throttling
+      try {
+        await chrome.tabs.update(targetTab.id, { active: true });
+      } catch (_) {}
+
       try {
         const response = await chrome.tabs.sendMessage(targetTab.id, {
           type: 'TICKTOOL_DISPATCH_MESSAGE',
           payload: inFlightPayload
         });
+
+        if (response && response.aborted && response.reason === 'UNAUTHORIZED_ACCOUNT') {
+          inFlightOutboxIdsMemory.delete(nextItem.id);
+          await chrome.storage.local.remove(['inFlightDispatch']);
+          await chrome.storage.local.set({ isPaused: true });
+          return { ok: false, reason: 'UNAUTHORIZED_ACCOUNT', connectedNumber: response.connectedNumber };
+        }
+
+        if (response && response.busy) {
+          inFlightOutboxIdsMemory.delete(nextItem.id);
+          await chrome.alarms.clear(ALARM_NEXT_DISPATCH);
+          await chrome.alarms.create(ALARM_NEXT_DISPATCH, { when: Date.now() + 6000 });
+          if (preciseFollowUpTimerId) clearTimeout(preciseFollowUpTimerId);
+          preciseFollowUpTimerId = setTimeout(() => {
+            preciseFollowUpTimerId = null;
+            processNextOutboxItem(false);
+          }, 6000);
+          return { ok: false, reason: 'TAB_BUSY_RETRYING' };
+        }
 
         if (!response || !response.accepted) {
           await chrome.tabs.update(targetTab.id, { url: sendUrl, active: true });
@@ -638,18 +796,8 @@ async function processNextOutboxItem(forceAnyPending = false) {
       }
     }
 
-    const newDailyCount = state.dailyDispatchedCount + 1;
-    await chrome.storage.local.set({
-      dailyDispatchedCount: newDailyCount,
-      lastDispatchedPhone: cleanPhone ? `+${cleanPhone}` : contactName,
-      lastDispatchedAt: dispatchedAt,
-      nextDispatchAt: null
-    });
-
-    // Programar el siguiente mensaje en cola
     await scheduleNextDispatchIfIdle(false);
-
-    return { ok: true, dispatchedItem: nextItem };
+    return { ok: true, inFlightItem: nextItem };
   } finally {
     isProcessingDispatchLock = false;
   }
@@ -732,25 +880,18 @@ async function handleInboundReplyDetected(rawPhone, leadName = '') {
 async function reinjectContentScriptIntoOpenTabs() {
   try {
     const tabs = await chrome.tabs.query({
-      url: [
-        'https://web.whatsapp.com/*',
-        
-        'https://Vitality Prospecc-app.web.app/*',
-        'https://Vitality Prospecc-app.firebaseapp.com/*',
-        
-        
-        'https://vitality-prospecc.web.app/*',
-        'https://vitality-prospecc.firebaseapp.com/*',
-        'https://studio-4949838222-b0ffc.web.app/*',
-        'https://studio-4949838222-b0ffc.firebaseapp.com/*',
-        'https://vitality-prospecc.web.app/*',
-        'https://vitality-prospecc.firebaseapp.com/*',
-        'http://localhost:*/*'
-      ]
+      url: ['https://web.whatsapp.com/*', ...VITALITY_HUB_URL_PATTERNS]
     });
     for (const tab of tabs) {
       if (tab.id) {
         try {
+          if (tab.url && tab.url.startsWith('https://web.whatsapp.com')) {
+            await chrome.scripting.executeScript({
+              target: { tabId: tab.id },
+              world: 'MAIN',
+              files: ['main-world-bridge.js']
+            }).catch(() => {});
+          }
           await chrome.scripting.executeScript({
             target: { tabId: tab.id },
             files: ['content.js']
@@ -796,13 +937,15 @@ chrome.alarms.onAlarm.addListener(async alarm => {
 });
 
 chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
-  if (tab.url && tab.url.startsWith('https://web.whatsapp.com')) {
-    await chrome.storage.local.set({ waConnected: true });
+  if (tab.url && tab.url.startsWith('https://web.whatsapp.com') && changeInfo.status === 'complete') {
+    await checkWhatsAppWebConnection(true);
+    await broadcastLiveStatusSnapshot();
   }
 });
 
 chrome.tabs.onRemoved.addListener(async () => {
-  await checkWhatsAppWebConnection();
+  await checkWhatsAppWebConnection(false);
+  await broadcastLiveStatusSnapshot();
 });
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
@@ -980,13 +1123,68 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           break;
         }
 
+        case 'TICKTOOL_SYNC_OPERATOR_CONFIG': {
+          const cfg = message.payload || message;
+          const expectedPhone = normalizeDigits(cfg.expectedSenderPhone || cfg.authorizedNumber);
+          const updates = {};
+          if (cfg.uid !== undefined) updates.expectedSenderUid = String(cfg.uid || '');
+          if (cfg.email !== undefined) updates.expectedSenderEmail = String(cfg.email || '');
+          if (cfg.displayName !== undefined) updates.expectedSenderName = String(cfg.displayName || '');
+          if (expectedPhone) {
+            updates.expectedSenderPhone = expectedPhone;
+            updates.expectedSenderDisplay = String(cfg.expectedSenderDisplay || `+${expectedPhone}`);
+          }
+          await chrome.storage.local.set(updates);
+          await checkWhatsAppWebConnection(true);
+          const state = await getDispatcherState();
+          await broadcastLiveStatusSnapshot();
+          sendResponse({ ok: true, state });
+          break;
+        }
+
+        case 'TICKTOOL_ACCOUNT_SECURITY_ALERT': {
+          await chrome.storage.local.set({ isPaused: true });
+          await broadcastToVitalityHubTabs({
+            type: 'VITALITY_ACCOUNT_SECURITY_ALERT',
+            connectedNumber: message.connectedNumber || null,
+            expectedNumber: message.expectedNumber || null,
+            reason: message.reason || 'UNAUTHORIZED_ACCOUNT'
+          });
+          sendResponse({ ok: true });
+          break;
+        }
+
         case 'TICKTOOL_WA_HEARTBEAT': {
           const incomingContacts = Array.isArray(message.contacts) ? message.contacts : null;
-          const updates = { waConnected: true };
+          const current = await getDispatcherState();
+          const detectedNumber = normalizeDigits(message.connectedNumber);
+          const isLoggedIn = message.sessionLoggedIn !== undefined ? Boolean(message.sessionLoggedIn) : Boolean(detectedNumber);
+          const expected = normalizeDigits(current.expectedSenderPhone);
+          const isMatch = !expected || !detectedNumber || phonesMatchLast9(detectedNumber, expected);
+
+          const updates = {
+            waConnected: isLoggedIn,
+            lastHeartbeatAt: Date.now()
+          };
+          if (detectedNumber) {
+            updates.connectedNumber = detectedNumber;
+            updates.accountVerification = {
+              isAuthorized: isMatch,
+              connectedNumber: detectedNumber,
+              expectedNumber: expected || null,
+              reason: isMatch ? 'AUTHORIZED' : 'UNAUTHORIZED_ACCOUNT',
+              message: isMatch
+                ? 'Cuenta verificada y en vivo.'
+                : `Conectado con +${detectedNumber} pero tu sesión espera +${expected}.`
+            };
+          } else if (!isLoggedIn) {
+            updates.connectedNumber = null;
+          }
           if (incomingContacts && incomingContacts.length > 0) {
             updates.waContacts = incomingContacts;
           }
           await chrome.storage.local.set(updates);
+          await broadcastLiveStatusSnapshot();
           const { inFlightDispatch } = await chrome.storage.local.get(['inFlightDispatch']);
           sendResponse({ ok: true, inFlightDispatch: inFlightDispatch || null });
           break;
@@ -994,52 +1192,81 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
         case 'TICKTOOL_INFLIGHT_COMPLETED': {
           const completedId = message.outboxId;
+          const stateBefore = await getDispatcherState();
+          inFlightOutboxIdsMemory.delete(completedId);
           await chrome.storage.local.remove(['inFlightDispatch']);
           if (completedId) {
+            dispatchedOutboxIdsMemory.add(completedId);
             const nowIso = new Date().toISOString();
+            const matched = stateBefore.outboxQueue.find(i => i.id === completedId);
             await markLocalAndCloudStatus(completedId, 'dispatched', {
               dispatchedAt: nowIso,
               watermarkFree: true
+            }, matched?._projectId || 'studio-4949838222-b0ffc');
+            await chrome.storage.local.set({
+              dailyDispatchedCount: stateBefore.dailyDispatchedCount + 1,
+              lastDispatchedPhone: matched?.phoneDisplay || matched?.leadName || stateBefore.lastDispatchedPhone,
+              lastDispatchedAt: nowIso
             });
+            if (matched) {
+              logConversationEntryToFirestore(matched, 'outbound').catch(() => {});
+            }
           }
+          await scheduleNextDispatchIfIdle(false);
           const state = await getDispatcherState();
+          await broadcastLiveStatusSnapshot();
           sendResponse({ ok: true, state });
           break;
         }
 
         case 'TICKTOOL_URL_DISPATCH_COMPLETED': {
-          const phone = String(message.phone || '').replace(/\D/g, '');
+          const phone = normalizeDigits(message.phone);
           const last9 = phone.length >= 9 ? phone.slice(-9) : phone;
           await chrome.storage.local.remove(['inFlightDispatch']);
           if (last9) {
             const state = await getDispatcherState();
             const nowIso = new Date().toISOString();
             const matchingItem = state.outboxQueue.find(
-              i => i.status === 'pending' && String(i.phone || i.phoneDisplay || i.phoneE164 || i.normalizedPhone || '').replace(/\D/g, '').endsWith(last9)
+              i => i.status === 'pending' && normalizeDigits(i.phone || i.phoneDisplay || i.phoneE164 || i.normalizedPhone).endsWith(last9)
             );
             if (matchingItem) {
+              inFlightOutboxIdsMemory.delete(matchingItem.id);
+              dispatchedOutboxIdsMemory.add(matchingItem.id);
               await markLocalAndCloudStatus(matchingItem.id, 'dispatched', {
                 dispatchedAt: nowIso,
                 watermarkFree: true
+              }, matchingItem._projectId || 'studio-4949838222-b0ffc');
+              await chrome.storage.local.set({
+                dailyDispatchedCount: state.dailyDispatchedCount + 1,
+                lastDispatchedPhone: matchingItem.phoneDisplay || `+${phone}`,
+                lastDispatchedAt: nowIso
               });
+              logConversationEntryToFirestore(matchingItem, 'outbound').catch(() => {});
             }
           }
+          await scheduleNextDispatchIfIdle(false);
           const state = await getDispatcherState();
+          await broadcastLiveStatusSnapshot();
           sendResponse({ ok: true, state });
           break;
         }
 
         case 'TICKTOOL_DISPATCH_FAILED': {
           const failedId = message.outboxId;
+          inFlightOutboxIdsMemory.delete(failedId);
           await chrome.storage.local.remove(['inFlightDispatch']);
           if (failedId) {
+            const stateBefore = await getDispatcherState();
+            const matched = stateBefore.outboxQueue.find(i => i.id === failedId);
             const nowIso = new Date().toISOString();
             await markLocalAndCloudStatus(failedId, 'failed', {
               failedAt: nowIso,
               failureReason: message.reason || 'DISPATCH_ABORTED'
-            });
+            }, matched?._projectId || 'studio-4949838222-b0ffc');
           }
+          await scheduleNextDispatchIfIdle(false);
           const state = await getDispatcherState();
+          await broadcastLiveStatusSnapshot();
           sendResponse({ ok: true, state });
           break;
         }

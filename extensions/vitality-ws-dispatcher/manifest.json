@@ -2,8 +2,8 @@
   "manifest_version": 3,
   "name": "Vitality Tick Tool - Royal Prestige WS Dispatcher",
   "short_name": "Vitality WS",
-  "version": "1.0.0",
-  "description": "Motor despachador ultra-liviano de campanas con archivos adjuntos, envios individuales con agenda de contactos y arboles de seguimiento en WhatsApp Web para Vitality Prospecc y Royal Prestige. Cero marcas de agua, jitter anti-baneo y parada automatica por respuesta.",
+  "version": "2.0.0",
+  "description": "Motor despachador multi-usuario para Vitality ERP (Windows y MacBook): reconocimiento dinámico de cuenta WhatsApp Web por sesión, telemetría EN VIVO, adjuntos CSP-safe, confirmación real post-envío y parada automática por respuesta.",
   "permissions": [
     "storage",
     "unlimitedStorage",
@@ -14,6 +14,8 @@
   "host_permissions": [
     "https://web.whatsapp.com/*",
     "https://firestore.googleapis.com/*",
+    "https://vitality-erp.web.app/*",
+    "https://vitality-erp.firebaseapp.com/*",
     "https://vitality-prospecc.web.app/*",
     "https://vitality-prospecc.firebaseapp.com/*",
     "https://studio-4949838222-b0ffc.web.app/*",
@@ -24,10 +26,20 @@
     "service_worker": "background.js"
   },
   "action": {
-    "default_title": "Vitality Tick Tool - Royal Prestige WS",
+    "default_title": "Vitality Tick Tool - Royal Prestige WS v2.0",
     "default_popup": "popup.html"
   },
   "content_scripts": [
+    {
+      "matches": [
+        "https://web.whatsapp.com/*"
+      ],
+      "js": [
+        "main-world-bridge.js"
+      ],
+      "world": "MAIN",
+      "run_at": "document_idle"
+    },
     {
       "matches": [
         "https://web.whatsapp.com/*"
@@ -39,6 +51,8 @@
     },
     {
       "matches": [
+        "https://vitality-erp.web.app/*",
+        "https://vitality-erp.firebaseapp.com/*",
         "https://vitality-prospecc.web.app/*",
         "https://vitality-prospecc.firebaseapp.com/*",
         "https://studio-4949838222-b0ffc.web.app/*",

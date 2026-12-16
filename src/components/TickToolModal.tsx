@@ -1,6 +1,8 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { LeadData, DEFAULT_SHEET_TABS } from '@/data/leadTypes';
 import { saveCloudLead } from '@/services/cloudCrm';
+import { CrmUserProfile, normalizeSessionWhatsAppPhone } from '@/services/authService';
+import { ConversationHistoryDrawer } from './dispatcher/ConversationHistoryDrawer';
 import {
   FollowUpStep,
   WhatsAppCampaign,
@@ -14,16 +16,23 @@ import {
   updateOutboxItemStatus,
   handleInboundProspectReply,
   toggleCampaignStatus,
-  deleteCampaignAndOutbox
+  deleteCampaignAndOutbox,
+  addContactConversationEntry
 } from '@/services/whatsappCampaigns';
 
 interface TickToolModalProps {
   leads: LeadData[];
+  filteredLeads?: LeadData[];
   sheetTabs?: string[];
   preselectedLeadIds?: string[];
   initialSourceTab?: string;
   activeSourceTab?: string;
   isStandalone?: boolean;
+  isDark?: boolean;
+  currentUserProfile?: CrmUserProfile | null;
+  effectiveWhatsAppNumber?: string;
+  effectiveWhatsAppDisplay?: string;
+  onOpenWhatsAppAccountModal?: () => void;
   onClose?: () => void;
   onAddManualLead?: (lead: LeadData) => void;
 }
@@ -239,10 +248,23 @@ export interface CustomCampaignTemplate {
   createdAt?: number;
 }
 
-export const VITALITY_OFFICIAL_NUMBER_RAW = '942575253';
-export const VITALITY_OFFICIAL_NUMBER_DISPLAY = '+51 942 575 253';
+export const VITALITY_DEFAULT_FALLBACK_TAB = DEFAULT_SHEET_TABS[0] || 'Prospecc';
 
 const LS_CAMPAIGN_DRAFT = 'vitality_campaign_draft_v1';
+const LS_VISIBLE_DISPATCHER_COLS = 'vitality_dispatcher_columns_v1';
+
+type ExtraAudienceColumn = 'gestCall' | 'obserCalls' | 'estadoCrm' | 'salesRep' | 'nivelPreocupacion' | 'lastSent' | 'replied' | 'history';
+
+const EXTRA_AUDIENCE_COLUMNS: Array<{ key: ExtraAudienceColumn; label: string }> = [
+  { key: 'gestCall', label: 'Gestión Call' },
+  { key: 'obserCalls', label: 'Obs. Calls' },
+  { key: 'estadoCrm', label: 'Estado CRM' },
+  { key: 'salesRep', label: 'Asesor' },
+  { key: 'nivelPreocupacion', label: 'Dolor' },
+  { key: 'lastSent', label: 'Últ. Envío' },
+  { key: 'replied', label: 'Respuesta' },
+  { key: 'history', label: 'Historial 💬' }
+];
 
 const DEFAULT_MESSAGE_TEMPLATES: CustomCampaignTemplate[] = [
   // ── LÍNEA A: FAMILIAS & SALUD NUTRICIONAL ──────────────────────────────────
@@ -286,16 +308,61 @@ const DEFAULT_MESSAGE_TEMPLATES: CustomCampaignTemplate[] = [
 
 export const TickToolModal: React.FC<TickToolModalProps> = ({
   leads,
+  filteredLeads,
   sheetTabs = DEFAULT_SHEET_TABS,
   preselectedLeadIds = [],
-  initialSourceTab = 'Expo M (JA)',
+  initialSourceTab = VITALITY_DEFAULT_FALLBACK_TAB,
   activeSourceTab,
   isStandalone = false,
+  isDark = false,
+  currentUserProfile,
+  effectiveWhatsAppNumber = '',
+  effectiveWhatsAppDisplay = '',
+  onOpenWhatsAppAccountModal,
   onClose,
   onAddManualLead
 }) => {
   // Top navigation tabs: Wizard | Outbox Queue | Extension Preview
   const [activeSection, setActiveSection] = useState<'wizard' | 'queue' | 'preview'>('wizard');
+  const [useSpreadFilteredLeads, setUseSpreadFilteredLeads] = useState<boolean>(Boolean(filteredLeads));
+  const [isColumnMenuOpen, setIsColumnMenuOpen] = useState<boolean>(false);
+  const [visibleExtraCols, setVisibleExtraCols] = useState<ExtraAudienceColumn[]>(() => {
+    if (typeof window === 'undefined') return ['gestCall', 'estadoCrm', 'lastSent', 'history'];
+    try {
+      const raw = localStorage.getItem(LS_VISIBLE_DISPATCHER_COLS);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) return parsed as ExtraAudienceColumn[];
+      }
+    } catch {}
+    return ['gestCall', 'estadoCrm', 'lastSent', 'history'];
+  });
+  const toggleExtraCol = (col: ExtraAudienceColumn) => {
+    setVisibleExtraCols((prev) => {
+      const next = prev.includes(col) ? prev.filter((c) => c !== col) : [...prev, col];
+      try {
+        localStorage.setItem(LS_VISIBLE_DISPATCHER_COLS, JSON.stringify(next));
+      } catch {}
+      return next;
+    });
+  };
+
+  // Cajón canónico de conversaciones 💬
+  const [historyDrawerContact, setHistoryDrawerContact] = useState<{
+    phoneNormalized: string;
+    phoneDisplay: string;
+    leadName: string;
+    leadId?: string;
+  } | null>(null);
+
+  // Filtro por remitente (solo visible para ultra_admin / superadmin)
+  const isAdminRole =
+    currentUserProfile?.role === 'ultra_admin' || currentUserProfile?.role === 'superadmin';
+  const [senderFilter, setSenderFilter] = useState<string>('ALL');
+
+  const isMobileDevice =
+    typeof navigator !== 'undefined' &&
+    /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent);
 
   // Recuperar borrador si existe en localStorage
   const savedDraft = useMemo(() => {
@@ -346,10 +413,11 @@ export const TickToolModal: React.FC<TickToolModalProps> = ({
   });
 
   const allLeads = useMemo(() => {
-    const ids = new Set(leads.map((l) => l.id));
+    const baseSource = useSpreadFilteredLeads && Array.isArray(filteredLeads) ? filteredLeads : leads;
+    const ids = new Set(baseSource.map((l) => l.id));
     const uniqueExtras = extraLeads.filter((el) => !ids.has(el.id));
-    return [...leads, ...uniqueExtras];
-  }, [leads, extraLeads]);
+    return [...baseSource, ...uniqueExtras];
+  }, [leads, filteredLeads, useSpreadFilteredLeads, extraLeads]);
 
   // Step 1: Audience State
   const [audienceMode, setAudienceMode] = useState<'tab' | 'manual'>(() => {
@@ -357,8 +425,10 @@ export const TickToolModal: React.FC<TickToolModalProps> = ({
     return preselectedLeadIds.length > 0 ? 'manual' : 'tab';
   });
   const [selectedOriginTab, setSelectedOriginTab] = useState<string>(() => {
-    if (savedDraft?.selectedOriginTab) return savedDraft.selectedOriginTab;
-    return activeSourceTab || initialSourceTab || 'Expo M (JA)';
+    if (savedDraft?.selectedOriginTab && savedDraft.selectedOriginTab !== 'Expo M (JA)') {
+      return savedDraft.selectedOriginTab;
+    }
+    return activeSourceTab || initialSourceTab || VITALITY_DEFAULT_FALLBACK_TAB;
   });
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => {
     if (savedDraft?.selectedIds && Array.isArray(savedDraft.selectedIds)) {
@@ -437,7 +507,45 @@ export const TickToolModal: React.FC<TickToolModalProps> = ({
     return DEFAULT_MESSAGE_TEMPLATES[0].id;
   });
 
-  // Seguridad de Cuenta de WhatsApp Web (Blindaje Oficial: 942 575 253)
+  // Monitor EN VIVO de Extensión Chrome + Cuenta WhatsApp Web vinculada a esta sesión
+  const [waLiveState, setWaLiveState] = useState<{
+    extInstalled: boolean;
+    extVersion: string | null;
+    waConnected: boolean;
+    connectedNumber: string | null;
+    lastHeartbeatAt: number | null;
+    isPaused: boolean;
+    dailyDispatchedCount: number;
+    dailyLimit: number;
+  }>({
+    extInstalled: false,
+    extVersion: null,
+    waConnected: false,
+    connectedNumber: null,
+    lastHeartbeatAt: null,
+    isPaused: false,
+    dailyDispatchedCount: 0,
+    dailyLimit: 100
+  });
+
+  const normalizedExpectedPhone = useMemo(
+    () => normalizeSessionWhatsAppPhone(effectiveWhatsAppNumber).normalized,
+    [effectiveWhatsAppNumber]
+  );
+
+  const normalizedConnectedPhone = useMemo(
+    () => normalizeSessionWhatsAppPhone(waLiveState.connectedNumber).normalized,
+    [waLiveState.connectedNumber]
+  );
+
+  const isAccountMatched = useMemo(() => {
+    if (!normalizedExpectedPhone || !normalizedConnectedPhone) return true;
+    return (
+      normalizedConnectedPhone === normalizedExpectedPhone ||
+      normalizedConnectedPhone.slice(-9) === normalizedExpectedPhone.slice(-9)
+    );
+  }, [normalizedExpectedPhone, normalizedConnectedPhone]);
+
   const [waAccountState, setWaAccountState] = useState<{
     checked: boolean;
     isAuthorized: boolean;
@@ -586,7 +694,7 @@ export const TickToolModal: React.FC<TickToolModalProps> = ({
     // Usar norm.display (+51 933 709 385) o norm.digits (933709385) para asegurar que el celular nunca sea undefined
     const finalPhone = norm.valid ? (norm.display || norm.digits) : phone.trim();
     const finalName = name && name.trim() ? name.trim() : `Contacto ${cleanDigits.slice(-9)}`;
-    const finalTab = tab || (selectedOriginTab === '__ALL__' ? (initialSourceTab || 'Expo M (JA)') : selectedOriginTab);
+    const finalTab = tab || (selectedOriginTab === '__ALL__' ? (initialSourceTab || VITALITY_DEFAULT_FALLBACK_TAB) : selectedOriginTab);
     const finalDistrito = district && district.trim() ? district.trim() : 'Lima';
     const newId = `lead-manual-${Date.now()}-${cleanDigits.slice(-4)}`;
 
@@ -717,21 +825,54 @@ export const TickToolModal: React.FC<TickToolModalProps> = ({
   const [simJitterCountdown, setSimJitterCountdown] = useState<number>(0);
   const [simActiveItem, setSimActiveItem] = useState<WhatsAppOutboxItem | null>(null);
   const [simLog, setSimLog] = useState<string[]>([
-    '[vitality-ws-dispatcher] Service Worker inicializado.',
-    '[Anti-Ban Engine] Jitter calibrado: 45s - 110s.',
-    '[Security Guard] Blindaje oficial Vitality (+51 942 575 253) verificado.',
-    '[Firestore Sync] Conectado a whatsapp_campaigns y whatsapp_outbox.'
+    '[vitality-ws-dispatcher] Service Worker v2.0 listo.',
+    '[Anti-Ban Engine] Jitter calibrado: 45s - 110s + hard-lock anti-ráfaga.',
+    `[Security Guard] Identidad de sesión: ${effectiveWhatsAppDisplay || 'Pendiente configurar en tu perfil'}.`,
+    '[Firestore Sync] Conectado a whatsapp_campaigns, whatsapp_outbox y whatsapp_conversations.'
   ]);
+  const [outboxHydrated, setOutboxHydrated] = useState<boolean>(false);
 
   // Subscribe to Firestore collections
   useEffect(() => {
     const unsubCampaigns = subscribeToCampaigns(setCampaigns);
-    const unsubOutbox = subscribeToOutbox(setOutbox);
+    const unsubOutbox = subscribeToOutbox((items) => {
+      setOutbox(items);
+      setOutboxHydrated(true);
+    });
     return () => {
       unsubCampaigns();
       unsubOutbox();
     };
   }, []);
+
+  // Ping periódico EN VIVO a la extensión Chrome vitality-ws-dispatcher v2.0
+  useEffect(() => {
+    if (typeof window === 'undefined' || isMobileDevice) return;
+    const pingExt = () => {
+      try {
+        window.postMessage({ type: 'VITALITY_TICKTOOL_PING' }, '*');
+        if (currentUserProfile) {
+          window.postMessage(
+            {
+              type: 'VITALITY_SYNC_OPERATOR_CONFIG',
+              payload: {
+                uid: currentUserProfile.uid,
+                email: currentUserProfile.email,
+                displayName: currentUserProfile.displayName || currentUserProfile.assignedRepName || 'Operador Vitality',
+                role: currentUserProfile.role,
+                expectedSenderPhone: normalizedExpectedPhone,
+                expectedSenderDisplay: effectiveWhatsAppDisplay
+              }
+            },
+            '*'
+          );
+        }
+      } catch (_) {}
+    };
+    pingExt();
+    const interval = window.setInterval(pingExt, 5500);
+    return () => window.clearInterval(interval);
+  }, [currentUserProfile, normalizedExpectedPhone, effectiveWhatsAppDisplay, isMobileDevice]);
 
   // Auto-guardado en segundo plano de borrador para evitar pérdida de progreso al cambiar de vista o cerrar
   useEffect(() => {
@@ -784,11 +925,11 @@ export const TickToolModal: React.FC<TickToolModalProps> = ({
     showToast('Borrador descartado');
   };
 
-  // Listen for CRM selection events and WhatsApp account identity security signals
+  // Listen for CRM selection events and live WhatsApp extension telemetry
   useEffect(() => {
     const handleMsg = (e: MessageEvent) => {
       if (!e.data || typeof e.data !== 'object') return;
-      const { type, leadIds, accountVerification, state } = e.data;
+      const { type, leadIds, accountVerification, state, extensionInstalled } = e.data;
 
       if ((type === 'VITALITY_CRM_SELECTION' || type === 'Vitality_CRM_SELECTION') && Array.isArray(leadIds)) {
         if (leadIds.length > 0) {
@@ -797,19 +938,51 @@ export const TickToolModal: React.FC<TickToolModalProps> = ({
         }
       }
 
-      // Verificación de cuenta oficial recibida desde la extensión Vitality WS Dispatcher
+      // Actualizar estado EN VIVO desde PONG, STATUS_UPDATED o WA_LIVE_STATUS
+      if (
+        type === 'VITALITY_TICKTOOL_PONG' ||
+        type === 'Vitality_TICKTOOL_PONG' ||
+        type === 'VITALITY_TICKTOOL_STATUS_UPDATED' ||
+        type === 'Vitality_TICKTOOL_STATUS_UPDATED' ||
+        type === 'VITALITY_WA_LIVE_STATUS'
+      ) {
+        const st = state || e.data.payload || {};
+        const detectedNum =
+          st?.accountVerification?.connectedNumber ||
+          st?.connectedNumber ||
+          e.data.connectedNumber ||
+          null;
+        setWaLiveState((prev) => ({
+          extInstalled: extensionInstalled !== undefined ? Boolean(extensionInstalled) : true,
+          extVersion: st?.extensionVersion || e.data.extensionVersion || prev.extVersion,
+          waConnected: Boolean(st?.waConnected ?? e.data.waConnected ?? prev.waConnected),
+          connectedNumber: detectedNum || prev.connectedNumber,
+          lastHeartbeatAt: st?.lastHeartbeatAt || Date.now(),
+          isPaused: Boolean(st?.isPaused ?? prev.isPaused),
+          dailyDispatchedCount: Number(st?.dailyDispatchedCount ?? prev.dailyDispatchedCount),
+          dailyLimit: Number(st?.dailyLimit ?? prev.dailyLimit)
+        }));
+      }
+
+      // Verificación de cuenta recibida desde la extensión Vitality WS Dispatcher
       const verification = accountVerification || state?.accountVerification;
       if (verification) {
-        const isAuth = Boolean(verification.isAuthorized);
         const number = verification.connectedNumber || null;
+        const normConn = normalizeSessionWhatsAppPhone(number).normalized;
+        const localMatch =
+          !normalizedExpectedPhone ||
+          !normConn ||
+          normConn === normalizedExpectedPhone ||
+          normConn.slice(-9) === normalizedExpectedPhone.slice(-9);
+        const isAuth = Boolean(verification.isAuthorized) && localMatch;
         setWaAccountState({
           checked: true,
           isAuthorized: isAuth,
           connectedNumber: number,
-          statusReason: verification.reason
+          statusReason: isAuth ? 'AUTHORIZED' : 'UNAUTHORIZED_ACCOUNT'
         });
 
-        if (!isAuth && verification.reason === 'UNAUTHORIZED_ACCOUNT') {
+        if (!isAuth && normConn && normalizedExpectedPhone) {
           setIsUnauthorizedAccountModalOpen(true);
         }
       }
@@ -827,10 +1000,10 @@ export const TickToolModal: React.FC<TickToolModalProps> = ({
     };
     window.addEventListener('message', handleMsg);
     return () => window.removeEventListener('message', handleMsg);
-  }, []);
+  }, [normalizedExpectedPhone]);
 
   // Sync audience selection when switching origin tab in 'tab' mode
-  const getLeadTab = (l: LeadData) => (l.sheetTab && l.sheetTab.trim() !== '' ? l.sheetTab : 'Expo M (JA)');
+  const getLeadTab = (l: LeadData) => (l.sheetTab && l.sheetTab.trim() !== '' ? l.sheetTab : VITALITY_DEFAULT_FALLBACK_TAB);
 
     const isInitialMount = useRef<boolean>(true);
   useEffect(() => {
@@ -898,7 +1071,7 @@ export const TickToolModal: React.FC<TickToolModalProps> = ({
         nombreMadre: 'Cindy Huarcaya Castañeda',
         celular: '984549686',
         distrito: 'Bellavista Callao',
-        sheetTab: 'Expo M (JA)',
+        sheetTab: VITALITY_DEFAULT_FALLBACK_TAB,
         timestamp: '',
         nivelPreocupacion: 10,
         conocimientoDano: '',
@@ -1034,7 +1207,20 @@ export const TickToolModal: React.FC<TickToolModalProps> = ({
   const handleSaveCampaign = async () => {
     if (validSelectedLeads.length === 0) return;
 
-    // Validación de Identidad Telefónica Oficial (Blindaje Vitality: 942 575 253)
+    if (!normalizedExpectedPhone) {
+      if (onOpenWhatsAppAccountModal) {
+        onOpenWhatsAppAccountModal();
+      } else {
+        alert('Configura primero tu número principal de WhatsApp en tu sesión para poder encolar campañas.');
+      }
+      return;
+    }
+
+    // Validación dinámica contra la cuenta vinculada a esta sesión
+    if (waLiveState.waConnected && normalizedConnectedPhone && !isAccountMatched) {
+      setIsUnauthorizedAccountModalOpen(true);
+      return;
+    }
     if (waAccountState.checked && !waAccountState.isAuthorized) {
       setIsUnauthorizedAccountModalOpen(true);
       return;
@@ -1049,6 +1235,9 @@ export const TickToolModal: React.FC<TickToolModalProps> = ({
       if (!isNaN(parsed)) scheduledStartAt = parsed;
     }
 
+    const senderDisplayName =
+      currentUserProfile?.displayName || currentUserProfile?.assignedRepName || 'Operador Vitality';
+
     const result = await createCampaignAndOutbox({
       name: campaignName.trim() || 'Campaña Vitality WS',
       audienceSource: audienceMode === 'tab' ? selectedOriginTab : 'Selección Manual',
@@ -1061,7 +1250,12 @@ export const TickToolModal: React.FC<TickToolModalProps> = ({
       scheduledStartAt,
       jitterMinSec,
       jitterMaxSec,
-      dailyBatchLimit
+      dailyBatchLimit,
+      senderUid: currentUserProfile?.uid || '',
+      senderEmail: currentUserProfile?.email || '',
+      senderName: senderDisplayName,
+      senderPhone: normalizedExpectedPhone,
+      senderDisplay: effectiveWhatsAppDisplay || `+${normalizedExpectedPhone}`
     });
 
     // Notify Chrome extension if installed + push full outbox items with attachments (Vitality WS Dispatcher)
@@ -1071,15 +1265,18 @@ export const TickToolModal: React.FC<TickToolModalProps> = ({
         campaignId: result.campaign.id,
         campaignName: result.campaign.name,
         dispatchImmediately: timingMode === 'now',
-        authorizedNumber: VITALITY_OFFICIAL_NUMBER_RAW
+        authorizedNumber: normalizedExpectedPhone,
+        senderUid: currentUserProfile?.uid || '',
+        senderEmail: currentUserProfile?.email || ''
       };
       window.postMessage({ type: 'Vitality_TICKTOOL_PUSH_QUEUE', payload: pushPayload, ...pushPayload }, '*');
+      window.postMessage({ type: 'VITALITY_TICKTOOL_PUSH_QUEUE', payload: pushPayload, ...pushPayload }, '*');
       window.postMessage({ type: 'Vitality_WS_DISPATCH_CAMPAIGN', campaignId: result.campaign.id, totalQueued: result.outboxItems.length }, '*');
     } catch (e) {}
 
     setIsSaving(false);
     setSaveSuccessBanner(
-      `Campaña "${result.campaign.name}" guardada • ${result.campaign.totalContacts} contactos, ${result.outboxItems.length} mensajes en cola.`
+      `Campaña "${result.campaign.name}" guardada (${effectiveWhatsAppDisplay || `+${normalizedExpectedPhone}`}) • ${result.campaign.totalContacts} contactos, ${result.outboxItems.length} mensajes en cola.`
     );
     setTimeout(() => {
       setActiveSection('queue');
@@ -1126,16 +1323,217 @@ export const TickToolModal: React.FC<TickToolModalProps> = ({
     ]);
   };
 
+  // Visibilidad por rol: sales_rep ve solo sus propias campañas; ultra_admin/superadmin ven todas con filtro por remitente
+  const isOwnedByCurrentUser = (record: { senderUid?: string; senderEmail?: string; senderPhone?: string }) => {
+    if (!currentUserProfile) return true;
+    const myUid = currentUserProfile.uid;
+    const myEmail = (currentUserProfile.email || '').toLowerCase();
+    const myPhone9 = normalizedExpectedPhone.slice(-9);
+    const recPhone9 = String(record.senderPhone || '').replace(/\D/g, '').slice(-9);
+    if (record.senderUid && myUid && record.senderUid === myUid) return true;
+    if (record.senderEmail && myEmail && record.senderEmail.toLowerCase() === myEmail) return true;
+    if (recPhone9 && myPhone9 && recPhone9 === myPhone9) return true;
+    return false;
+  };
+
+  const uniqueSenders = useMemo(() => {
+    const map = new Map<string, { key: string; label: string }>();
+    campaigns.forEach((c) => {
+      const key = c.senderUid || c.senderEmail || c.senderPhone || '__LEGACY__';
+      if (!map.has(key)) {
+        const label =
+          c.senderName || c.senderEmail || c.senderDisplay || (c.senderPhone ? `+${c.senderPhone}` : 'Histórico sin remitente');
+        map.set(key, {
+          key,
+          label: c.senderDisplay && !label.includes(c.senderDisplay) ? `${label} (${c.senderDisplay})` : label
+        });
+      }
+    });
+    return Array.from(map.values());
+  }, [campaigns]);
+
+  const scopedCampaigns = useMemo(() => {
+    return campaigns.filter((c) => {
+      if (!isAdminRole) {
+        return isOwnedByCurrentUser(c);
+      }
+      if (senderFilter !== 'ALL') {
+        const key = c.senderUid || c.senderEmail || c.senderPhone || '__LEGACY__';
+        return key === senderFilter;
+      }
+      return true;
+    });
+  }, [campaigns, isAdminRole, senderFilter, currentUserProfile, normalizedExpectedPhone]);
+
+  const scopedCampaignIds = useMemo(() => new Set(scopedCampaigns.map((c) => c.id)), [scopedCampaigns]);
+
+  const scopedOutbox = useMemo(() => {
+    return outbox.filter((o) => {
+      if (!isAdminRole) {
+        return isOwnedByCurrentUser(o) || scopedCampaignIds.has(o.campaignId);
+      }
+      if (senderFilter !== 'ALL') {
+        const key = o.senderUid || o.senderEmail || o.senderPhone || '__LEGACY__';
+        return key === senderFilter || scopedCampaignIds.has(o.campaignId);
+      }
+      return true;
+    });
+  }, [outbox, isAdminRole, senderFilter, scopedCampaignIds, currentUserProfile, normalizedExpectedPhone]);
+
+  // Índice rápido de último envío y respuesta por teléfono para enriquecer columnas de Audiencia
+  const outboxStatsByPhone = useMemo(() => {
+    const map = new Map<string, { lastDispatchedAt: number | null; replied: boolean; totalSent: number }>();
+    outbox.forEach((o) => {
+      const p9 = String(o.normalizedPhone || '').replace(/\D/g, '').slice(-9);
+      if (!p9) return;
+      const prev = map.get(p9) || { lastDispatchedAt: null, replied: false, totalSent: 0 };
+      if (o.status === 'dispatched' || o.status === 'replied') {
+        prev.totalSent += 1;
+        const ts = Number(o.dispatchedAt || o.updatedAt || 0);
+        if (ts > (prev.lastDispatchedAt || 0)) prev.lastDispatchedAt = ts;
+      }
+      if (o.status === 'replied') prev.replied = true;
+      map.set(p9, prev);
+    });
+    return map;
+  }, [outbox]);
+
+  // Estadísticas reales por campaña + auto-completado cuando pending === 0
+  const campaignOutboxStats = useMemo(() => {
+    const map = new Map<string, { total: number; pending: number; dispatched: number; replied: number; cancelled: number }>();
+    outbox.forEach((o) => {
+      if (!o.campaignId) return;
+      const cur = map.get(o.campaignId) || { total: 0, pending: 0, dispatched: 0, replied: 0, cancelled: 0 };
+      cur.total += 1;
+      if (o.status === 'pending') cur.pending += 1;
+      else if (o.status === 'dispatched') cur.dispatched += 1;
+      else if (o.status === 'replied') cur.replied += 1;
+      else if (o.status === 'cancelled') cur.cancelled += 1;
+      map.set(o.campaignId, cur);
+    });
+    return map;
+  }, [outbox]);
+
+  const autoCompletedIdsRef = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    if (!outboxHydrated || campaigns.length === 0) return;
+    campaigns.forEach((cmp) => {
+      if (cmp.status === 'completed' || cmp.status === 'cancelled') return;
+      if (autoCompletedIdsRef.current.has(cmp.id)) return;
+      const st = campaignOutboxStats.get(cmp.id);
+      if (st && st.total > 0 && st.pending === 0 && (st.dispatched > 0 || st.replied > 0)) {
+        autoCompletedIdsRef.current.add(cmp.id);
+        toggleCampaignStatus(cmp.id, 'completed').catch(() => {
+          autoCompletedIdsRef.current.delete(cmp.id);
+        });
+      }
+    });
+  }, [outboxHydrated, campaigns, campaignOutboxStats]);
+
+  // Repetir campaña (Toda la audiencia o Solo sin respuesta)
+  const handleRepeatCampaign = (cmp: WhatsAppCampaign, mode: 'all' | 'no_reply' = 'no_reply') => {
+    const campOutboxItems = outbox.filter((o) => o.campaignId === cmp.id);
+    const repliedPhones = new Set(
+      campOutboxItems
+        .filter((o) => o.status === 'replied')
+        .map((o) => String(o.normalizedPhone || '').replace(/\D/g, '').slice(-9))
+    );
+    const idSet = new Set<string>();
+    const fullLeadsSource = leads.length > 0 ? leads : allLeads;
+    const existingIds = new Set(fullLeadsSource.map((l) => l.id));
+
+    const addIfEligible = (leadId: string, phoneRaw?: string) => {
+      if (mode === 'no_reply') {
+        const p9 = String(phoneRaw || '').replace(/\D/g, '').slice(-9);
+        if (p9 && repliedPhones.has(p9)) return;
+      }
+      if (leadId) idSet.add(leadId);
+    };
+
+    if (Array.isArray(cmp.selectedLeadIds)) {
+      cmp.selectedLeadIds.forEach((lid) => {
+        const found = fullLeadsSource.find((l) => l.id === lid);
+        if (found) addIfEligible(found.id, found.celular);
+      });
+    }
+    campOutboxItems.forEach((o) => {
+      if (o.leadId && existingIds.has(o.leadId)) {
+        addIfEligible(o.leadId, o.normalizedPhone || o.phone);
+      } else {
+        const normO = normalizePeruPhone(o.normalizedPhone || o.phone).normalized;
+        if (normO) {
+          const matchByPhone = fullLeadsSource.find((l) => normalizePeruPhone(l.celular).normalized === normO);
+          if (matchByPhone) addIfEligible(matchByPhone.id, matchByPhone.celular);
+        }
+      }
+    });
+
+    const matchedLeads = fullLeadsSource.filter((l) => idSet.has(l.id));
+    const uniqueOriginTabs = Array.from(new Set(matchedLeads.map((l) => getLeadTab(l)).filter(Boolean)));
+    const resolvedTab =
+      uniqueOriginTabs.length === 1 ? uniqueOriginTabs[0] : '__ALL__';
+
+    setUseSpreadFilteredLeads(false);
+    setAudienceMode('manual');
+    setAudienceSearch('');
+    setSelectedOriginTab(resolvedTab);
+    setSelectedIds(idSet);
+
+    const cleanBaseName = String(cmp.name || 'Campaña Vitality').replace(/\s*\(Repetición\)$/i, '').trim();
+    setCampaignName(`${cleanBaseName} (Repetición)`);
+    setInitialMessage(cmp.initialMessage || '');
+    setStopOnReply(cmp.stopOnReply !== false);
+
+    if (Array.isArray(cmp.followUps) && cmp.followUps.length > 0) {
+      setFollowUps(
+        cmp.followUps.map((fu, idx) => ({
+          ...fu,
+          id: `fu-rep-${Date.now()}-${idx}`,
+          stepNumber: idx + 1
+        }))
+      );
+    } else {
+      setFollowUps([]);
+    }
+
+    const firstWithAtt = campOutboxItems.find((o) => Array.isArray(o.attachments) && o.attachments.length > 0);
+    if (firstWithAtt && Array.isArray(firstWithAtt.attachments)) {
+      setCampaignAttachments(
+        firstWithAtt.attachments
+          .filter((a) => Boolean(a && a.dataUrl))
+          .map((a, idx) => ({
+            id: a.id || `att-rep-${Date.now()}-${idx}`,
+            name: a.name,
+            type: a.type,
+            size: a.size,
+            dataUrl: a.dataUrl
+          }))
+      );
+    } else {
+      setCampaignAttachments([]);
+    }
+
+    setTimingMode(cmp.timingMode || 'now');
+    setJitterMinSec(cmp.jitterMinSec || 45);
+    setJitterMaxSec(cmp.jitterMaxSec || 110);
+    setDailyBatchLimit(cmp.dailyBatchLimit || 35);
+    setWizardStep(1);
+    setActiveSection('wizard');
+    showToast(
+      `Campaña cargada (${idSet.size} contacto(s)${mode === 'no_reply' ? ' sin respuesta' : ''})`
+    );
+  };
+
   const isItemArchived = (item: WhatsAppOutboxItem) =>
     archivedOutboxIds.has(item.id) || Boolean((item as any).archived);
 
   const activeOutboxItems = useMemo(
-    () => outbox.filter((i) => !isItemArchived(i)),
-    [outbox, archivedOutboxIds]
+    () => scopedOutbox.filter((i) => !isItemArchived(i)),
+    [scopedOutbox, archivedOutboxIds]
   );
   const archivedOutboxCount = useMemo(
-    () => outbox.filter((i) => isItemArchived(i)).length,
-    [outbox, archivedOutboxIds]
+    () => scopedOutbox.filter((i) => isItemArchived(i)).length,
+    [scopedOutbox, archivedOutboxIds]
   );
 
   const pendingOutboxCount = activeOutboxItems.filter((i) => i.status === 'pending').length;
@@ -1146,20 +1544,20 @@ export const TickToolModal: React.FC<TickToolModalProps> = ({
 
   const campaignTitleMap = useMemo(() => {
     const map: Record<string, string> = {};
-    campaigns.forEach((c) => {
+    scopedCampaigns.forEach((c) => {
       if (c.id) map[c.id] = c.name || c.id;
     });
-    outbox.forEach((o) => {
+    scopedOutbox.forEach((o) => {
       if (o.campaignId && !map[o.campaignId]) {
         map[o.campaignId] = o.campaignName || `Campaña (${o.campaignId.slice(-6)})`;
       }
     });
     return map;
-  }, [campaigns, outbox]);
+  }, [scopedCampaigns, scopedOutbox]);
 
   const filteredOutbox = useMemo(() => {
     const q = outboxSearch.trim().toLowerCase();
-    return outbox.filter((item) => {
+    return scopedOutbox.filter((item) => {
       const archived = isItemArchived(item);
       if (outboxStatusFilter === 'archived') {
         if (!archived) return false;
@@ -1174,7 +1572,16 @@ export const TickToolModal: React.FC<TickToolModalProps> = ({
       }
       return true;
     });
-  }, [outbox, archivedOutboxIds, outboxStatusFilter, outboxCampaignFilter, outboxSearch, campaignTitleMap]);
+  }, [scopedOutbox, archivedOutboxIds, outboxStatusFilter, outboxCampaignFilter, outboxSearch, campaignTitleMap]);
+
+  // Alerta preventiva "Texto primero" cuando se adjunta media a leads fríos
+  const coldLeadsInSelectionCount = useMemo(() => {
+    return validSelectedLeads.filter((l) => {
+      const p9 = normalizePeruPhone(l.celular).digits;
+      const st = outboxStatsByPhone.get(p9);
+      return !st || st.totalSent === 0;
+    }).length;
+  }, [validSelectedLeads, outboxStatsByPhone]);
 
   const handleArchiveIds = (ids: string[]) => {
     if (ids.length === 0) return;
@@ -1252,6 +1659,82 @@ export const TickToolModal: React.FC<TickToolModalProps> = ({
           <h3 style={{ margin: 0, fontSize: '0.96rem', fontWeight: 800, letterSpacing: '-0.01em' }}>
             Campañas WhatsApp
           </h3>
+
+          {/* Indicador EN VIVO de WhatsApp Web + Cuenta de Sesión */}
+          <button
+            type="button"
+            onClick={() => onOpenWhatsAppAccountModal && onOpenWhatsAppAccountModal()}
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '7px',
+              padding: '4px 10px',
+              borderRadius: '999px',
+              border: isMobileDevice
+                ? '1px solid rgba(251, 191, 36, 0.5)'
+                : !normalizedExpectedPhone
+                ? '1px solid rgba(251, 191, 36, 0.6)'
+                : !waLiveState.extInstalled
+                ? '1px solid rgba(248, 113, 113, 0.55)'
+                : !waLiveState.waConnected
+                ? '1px solid rgba(251, 191, 36, 0.55)'
+                : !isAccountMatched
+                ? '1px solid rgba(239, 68, 68, 0.85)'
+                : '1px solid rgba(52, 211, 153, 0.65)',
+              background: isMobileDevice
+                ? 'rgba(245, 158, 11, 0.16)'
+                : !normalizedExpectedPhone
+                ? 'rgba(245, 158, 11, 0.18)'
+                : !waLiveState.extInstalled
+                ? 'rgba(239, 68, 68, 0.18)'
+                : !waLiveState.waConnected
+                ? 'rgba(245, 158, 11, 0.18)'
+                : !isAccountMatched
+                ? 'rgba(239, 68, 68, 0.3)'
+                : 'rgba(16, 185, 129, 0.22)',
+              color: '#FFFFFF',
+              fontSize: '0.71rem',
+              fontWeight: 700,
+              cursor: onOpenWhatsAppAccountModal ? 'pointer' : 'default'
+            }}
+            title="Haz clic para vincular o cambiar tu número principal de WhatsApp Web"
+          >
+            <span
+              style={{
+                width: '8px',
+                height: '8px',
+                borderRadius: '50%',
+                background: isMobileDevice
+                  ? '#FBBF24'
+                  : !normalizedExpectedPhone
+                  ? '#FBBF24'
+                  : !waLiveState.extInstalled
+                  ? '#F87171'
+                  : !waLiveState.waConnected
+                  ? '#FBBF24'
+                  : !isAccountMatched
+                  ? '#EF4444'
+                  : '#34D399',
+                boxShadow:
+                  waLiveState.extInstalled && waLiveState.waConnected && isAccountMatched
+                    ? '0 0 8px #34D399'
+                    : 'none'
+              }}
+            />
+            <span>
+              {isMobileDevice
+                ? `📱 Móvil (consulta) • ${effectiveWhatsAppDisplay || 'Sin número'}`
+                : !normalizedExpectedPhone
+                ? 'Configurar mi WhatsApp Web'
+                : !waLiveState.extInstalled
+                ? `Extensión no detectada • Mi WS: ${effectiveWhatsAppDisplay}`
+                : !waLiveState.waConnected
+                ? `Esperando WhatsApp Web • ${effectiveWhatsAppDisplay}`
+                : !isAccountMatched
+                ? `⚠️ Cuenta distinta (+${normalizedConnectedPhone}) ≠ ${effectiveWhatsAppDisplay}`
+                : `EN VIVO • ${effectiveWhatsAppDisplay}`}
+            </span>
+          </button>
         </div>
 
         {/* Navigation Pills */}
@@ -1482,7 +1965,7 @@ export const TickToolModal: React.FC<TickToolModalProps> = ({
                   }}
                 >
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
                       <h4 style={{ margin: 0, fontSize: '0.92rem', color: '#0F172A', fontWeight: 800 }}>
                         Audiencia
                       </h4>
@@ -1499,6 +1982,79 @@ export const TickToolModal: React.FC<TickToolModalProps> = ({
                       >
                         {selectedOriginTab === '__ALL__' ? 'Todas las pestañas' : selectedOriginTab}
                       </span>
+                      {Array.isArray(filteredLeads) && (
+                        <button
+                          type="button"
+                          onClick={() => setUseSpreadFilteredLeads((prev) => !prev)}
+                          style={{
+                            border: useSpreadFilteredLeads ? '1px solid #2563EB' : '1px solid #CBD5E1',
+                            background: useSpreadFilteredLeads ? '#EFF6FF' : '#FFFFFF',
+                            color: useSpreadFilteredLeads ? '#1D4ED8' : '#475569',
+                            padding: '3px 8px',
+                            borderRadius: '6px',
+                            fontSize: '0.7rem',
+                            fontWeight: 700,
+                            cursor: 'pointer'
+                          }}
+                          title="Alternar entre los filtros activos del Spread y todos los leads"
+                        >
+                          {useSpreadFilteredLeads ? `Filtros Spread (${filteredLeads.length})` : `Toda la base (${leads.length})`}
+                        </button>
+                      )}
+                      <div style={{ position: 'relative' }}>
+                        <button
+                          type="button"
+                          onClick={() => setIsColumnMenuOpen((prev) => !prev)}
+                          style={{
+                            border: '1px solid #CBD5E1',
+                            background: '#FFFFFF',
+                            color: '#334155',
+                            padding: '3px 9px',
+                            borderRadius: '6px',
+                            fontSize: '0.72rem',
+                            fontWeight: 700,
+                            cursor: 'pointer'
+                          }}
+                        >
+                          Columnas ⚙
+                        </button>
+                        {isColumnMenuOpen && (
+                          <div
+                            style={{
+                              position: 'absolute',
+                              top: 'calc(100% + 4px)',
+                              left: 0,
+                              zIndex: 30,
+                              background: '#FFFFFF',
+                              border: '1px solid #CBD5E1',
+                              borderRadius: '10px',
+                              padding: '8px 10px',
+                              boxShadow: '0 12px 24px rgba(15,23,42,0.16)',
+                              minWidth: '175px',
+                              display: 'flex',
+                              flexDirection: 'column',
+                              gap: '6px'
+                            }}
+                          >
+                            <div style={{ fontSize: '0.68rem', fontWeight: 800, color: '#64748B', textTransform: 'uppercase' }}>
+                              Columnas visibles
+                            </div>
+                            {EXTRA_AUDIENCE_COLUMNS.map((col) => (
+                              <label
+                                key={col.key}
+                                style={{ display: 'flex', alignItems: 'center', gap: '7px', fontSize: '0.74rem', fontWeight: 600, color: '#0F172A', cursor: 'pointer' }}
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={visibleExtraCols.includes(col.key)}
+                                  onChange={() => toggleExtraCol(col.key)}
+                                />
+                                <span>{col.label}</span>
+                              </label>
+                            ))}
+                          </div>
+                        )}
+                      </div>
                     </div>
 
                     {/* Audience Stats Pills */}
@@ -1641,7 +2197,7 @@ export const TickToolModal: React.FC<TickToolModalProps> = ({
                         setManualPhoneInput(digits || audienceSearch.trim());
                         setManualNameInput('');
                         setManualDistrictInput('');
-                        setManualTabInput(selectedOriginTab === '__ALL__' ? (initialSourceTab || 'Expo M (JA)') : selectedOriginTab);
+                        setManualTabInput(selectedOriginTab === '__ALL__' ? (initialSourceTab || VITALITY_DEFAULT_FALLBACK_TAB) : selectedOriginTab);
                         setIsManualNumberModalOpen(true);
                       }}
                       style={{
@@ -1698,7 +2254,7 @@ export const TickToolModal: React.FC<TickToolModalProps> = ({
                           setManualPhoneInput(digits || audienceSearch.trim());
                           setManualNameInput('');
                           setManualDistrictInput('');
-                          setManualTabInput(selectedOriginTab === '__ALL__' ? (initialSourceTab || 'Expo M (JA)') : selectedOriginTab);
+                          setManualTabInput(selectedOriginTab === '__ALL__' ? (initialSourceTab || VITALITY_DEFAULT_FALLBACK_TAB) : selectedOriginTab);
                           setIsManualNumberModalOpen(true);
                         }}
                         style={{
@@ -1742,13 +2298,22 @@ export const TickToolModal: React.FC<TickToolModalProps> = ({
                           <th style={{ padding: '8px 10px', textAlign: 'left' }}>WhatsApp</th>
                           <th style={{ padding: '8px 10px', textAlign: 'left' }}>Origen</th>
                           <th style={{ padding: '8px 10px', textAlign: 'left' }}>Distrito</th>
+                          {visibleExtraCols.includes('gestCall') && <th style={{ padding: '8px 10px', textAlign: 'left' }}>Gestión Call</th>}
+                          {visibleExtraCols.includes('obserCalls') && <th style={{ padding: '8px 10px', textAlign: 'left' }}>Obs. Calls</th>}
+                          {visibleExtraCols.includes('estadoCrm') && <th style={{ padding: '8px 10px', textAlign: 'left' }}>Estado CRM</th>}
+                          {visibleExtraCols.includes('salesRep') && <th style={{ padding: '8px 10px', textAlign: 'left' }}>Asesor</th>}
+                          {visibleExtraCols.includes('nivelPreocupacion') && <th style={{ padding: '8px 10px', textAlign: 'left' }}>Dolor</th>}
+                          {visibleExtraCols.includes('lastSent') && <th style={{ padding: '8px 10px', textAlign: 'left' }}>Últ. Envío</th>}
+                          {visibleExtraCols.includes('replied') && <th style={{ padding: '8px 10px', textAlign: 'left' }}>Respuesta</th>}
                           <th style={{ padding: '8px 10px', textAlign: 'left' }}>Estado</th>
+                          {visibleExtraCols.includes('history') && <th style={{ padding: '8px 10px', textAlign: 'center' }}>Chat</th>}
                         </tr>
                       </thead>
                       <tbody>
                         {visibleAudienceLeads.map((lead) => {
                           const isChecked = selectedIds.has(lead.id);
                           const phoneInfo = normalizePeruPhone(lead.celular);
+                          const waStats = outboxStatsByPhone.get(phoneInfo.digits);
                           return (
                             <tr
                               key={lead.id}
@@ -1809,7 +2374,7 @@ export const TickToolModal: React.FC<TickToolModalProps> = ({
                                   </span>
                                 )}
                               </td>
-                              <td style={{ padding: '7px 10px', fontFamily: 'monospace', color: '#334155' }}>
+                              <td style={{ padding: '7px 10px', fontFamily: 'monospace', color: '#334155', whiteSpace: 'nowrap' }}>
                                 {phoneInfo.display || lead.celular}
                               </td>
                               <td style={{ padding: '7px 10px' }}>
@@ -1820,14 +2385,48 @@ export const TickToolModal: React.FC<TickToolModalProps> = ({
                                     padding: '2px 6px',
                                     borderRadius: '6px',
                                     fontSize: '0.7rem',
-                                    fontWeight: 700
+                                    fontWeight: 700,
+                                    whiteSpace: 'nowrap'
                                   }}
                                 >
                                   {getLeadTab(lead)}
                                 </span>
                               </td>
                               <td style={{ padding: '7px 10px', color: '#64748B' }}>{lead.distrito || '-'}</td>
-                              <td style={{ padding: '7px 10px' }}>
+                              {visibleExtraCols.includes('gestCall') && (
+                                <td style={{ padding: '7px 10px', color: '#334155', fontSize: '0.72rem' }}>{lead.gestCall || '—'}</td>
+                              )}
+                              {visibleExtraCols.includes('obserCalls') && (
+                                <td style={{ padding: '7px 10px', color: '#475569', fontSize: '0.72rem', maxWidth: '160px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                  {lead.obserCalls || '—'}
+                                </td>
+                              )}
+                              {visibleExtraCols.includes('estadoCrm') && (
+                                <td style={{ padding: '7px 10px', fontSize: '0.7rem', fontWeight: 700, color: '#6B21A8' }}>
+                                  {lead.estadoCrm || 'nuevo'}
+                                </td>
+                              )}
+                              {visibleExtraCols.includes('salesRep') && (
+                                <td style={{ padding: '7px 10px', fontSize: '0.72rem', color: '#475569' }}>{lead.salesRep || '—'}</td>
+                              )}
+                              {visibleExtraCols.includes('nivelPreocupacion') && (
+                                <td style={{ padding: '7px 10px', fontSize: '0.72rem', fontWeight: 700, color: '#DC2626' }}>
+                                  {lead.nivelPreocupacion ? `${lead.nivelPreocupacion}/10` : '—'}
+                                </td>
+                              )}
+                              {visibleExtraCols.includes('lastSent') && (
+                                <td style={{ padding: '7px 10px', fontSize: '0.7rem', color: '#475569', whiteSpace: 'nowrap' }}>
+                                  {waStats?.lastDispatchedAt
+                                    ? new Date(waStats.lastDispatchedAt).toLocaleDateString('es-PE', { day: '2-digit', month: '2-digit' })
+                                    : 'Sin envío'}
+                                </td>
+                              )}
+                              {visibleExtraCols.includes('replied') && (
+                                <td style={{ padding: '7px 10px', fontSize: '0.7rem', fontWeight: 700, color: waStats?.replied ? '#059669' : '#94A3B8' }}>
+                                  {waStats?.replied ? '✓ Respondió' : '—'}
+                                </td>
+                              )}
+                              <td style={{ padding: '7px 10px', whiteSpace: 'nowrap' }}>
                                 {phoneInfo.valid ? (
                                   <span style={{ color: '#059669', fontWeight: 700, fontSize: '0.72rem' }}>
                                     ● Válido
@@ -1838,6 +2437,36 @@ export const TickToolModal: React.FC<TickToolModalProps> = ({
                                   </span>
                                 )}
                               </td>
+                              {visibleExtraCols.includes('history') && (
+                                <td
+                                  style={{ padding: '7px 8px', textAlign: 'center' }}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    if (!phoneInfo.normalized) return;
+                                    setHistoryDrawerContact({
+                                      phoneNormalized: phoneInfo.normalized,
+                                      phoneDisplay: phoneInfo.display || lead.celular,
+                                      leadName: lead.nombreMadre,
+                                      leadId: lead.id
+                                    });
+                                  }}
+                                >
+                                  <button
+                                    type="button"
+                                    style={{
+                                      border: '1px solid #CBD5E1',
+                                      background: '#FFFFFF',
+                                      borderRadius: '6px',
+                                      padding: '2px 7px',
+                                      cursor: 'pointer',
+                                      fontSize: '0.74rem'
+                                    }}
+                                    title="Ver historial canónico de conversación"
+                                  >
+                                    💬
+                                  </button>
+                                </td>
+                              )}
                             </tr>
                           );
                         })}
@@ -2177,6 +2806,24 @@ export const TickToolModal: React.FC<TickToolModalProps> = ({
                         </div>
                       )}
                     </div>
+
+                    {/* Alerta preventiva "Texto primero" (Salud Meta) */}
+                    {campaignAttachments.length > 0 && coldLeadsInSelectionCount > 0 && (
+                      <div
+                        style={{
+                          marginTop: '10px',
+                          padding: '9px 12px',
+                          borderRadius: '8px',
+                          background: '#FFFBEB',
+                          border: '1px solid #FCD34D',
+                          color: '#92400E',
+                          fontSize: '0.74rem',
+                          fontWeight: 700
+                        }}
+                      >
+                        ⚠️ Recomendación anti-spam Meta: Tienes {coldLeadsInSelectionCount} lead(s) sin contacto previo y adjuntaste archivo/imagen. En primer contacto en frío suele responder mejor enviar solo texto y mandar flyer en el seguimiento.
+                      </div>
+                    )}
 
                     {/* Guardar como Plantilla Button & Update Active */}
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '10px' }}>
@@ -3096,15 +3743,46 @@ export const TickToolModal: React.FC<TickToolModalProps> = ({
               ))}
             </div>
 
-            {/* Active Campaigns List */}
-            {campaigns.length > 0 && (
+            {/* Active Campaigns List (Filtrada por rol: vendedor ve solo las suyas; admin ve todas con filtro) */}
+            {scopedCampaigns.length > 0 && (
               <div style={{ background: '#FFFFFF', padding: '14px', borderRadius: '12px', border: '1px solid #E2E8F0' }}>
-                <div style={{ fontSize: '0.84rem', fontWeight: 800, color: '#0F172A', marginBottom: '8px', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                  <SvgIcon.Folder /> Campañas Activas: {campaigns.length}
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '10px' }}>
+                  <div style={{ fontSize: '0.84rem', fontWeight: 800, color: '#0F172A', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                    <SvgIcon.Folder /> {isAdminRole ? `Campañas del Equipo: ${scopedCampaigns.length}` : `Mis Campañas: ${scopedCampaigns.length}`}
+                  </div>
+                  {isAdminRole && uniqueSenders.length > 1 && (
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                      <span style={{ fontSize: '0.72rem', fontWeight: 700, color: '#475569' }}>Remitente:</span>
+                      <select
+                        value={senderFilter}
+                        onChange={(e) => setSenderFilter(e.target.value)}
+                        style={{
+                          padding: '4px 9px',
+                          borderRadius: '7px',
+                          border: '1px solid #CBD5E1',
+                          fontSize: '0.73rem',
+                          fontWeight: 700,
+                          color: '#0F172A',
+                          background: '#FFFFFF'
+                        }}
+                      >
+                        <option value="ALL">Todos ({campaigns.length})</option>
+                        {uniqueSenders.map((s) => (
+                          <option key={s.key} value={s.key}>
+                            {s.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
                 </div>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                  {campaigns.slice(0, 6).map((cmp) => {
+                  {scopedCampaigns.slice(0, 12).map((cmp) => {
                     const isFiltered = outboxCampaignFilter === cmp.id;
+                    const st = campaignOutboxStats.get(cmp.id);
+                    const sentCount = (st?.dispatched || 0) + (st?.replied || 0);
+                    const totalMsgs = st?.total || cmp.totalMessagesQueued || 0;
+                    const replyRate = sentCount > 0 ? Math.round(((st?.replied || 0) / sentCount) * 100) : 0;
                     return (
                       <div
                         key={cmp.id}
@@ -3112,7 +3790,7 @@ export const TickToolModal: React.FC<TickToolModalProps> = ({
                           display: 'flex',
                           justifyContent: 'space-between',
                           alignItems: 'center',
-                          padding: '8px 12px',
+                          padding: '9px 12px',
                           borderRadius: '8px',
                           background: isFiltered ? '#F5F3FF' : '#F8FAFC',
                           border: isFiltered ? '1.5px solid #533B87' : '1px solid #E2E8F0',
@@ -3122,16 +3800,67 @@ export const TickToolModal: React.FC<TickToolModalProps> = ({
                       >
                         <div
                           onClick={() => setOutboxCampaignFilter(isFiltered ? 'all' : cmp.id)}
-                          style={{ cursor: 'pointer', flex: 1 }}
+                          style={{ cursor: 'pointer', flex: 1, minWidth: '220px' }}
                         >
-                          <strong style={{ fontSize: '0.8rem', color: '#0F172A' }}>
-                            {cmp.name}
-                          </strong>
-                          <div style={{ fontSize: '0.7rem', color: '#64748B' }}>
-                            {cmp.totalContacts} contactos • {cmp.jitterMinSec}s–{cmp.jitterMaxSec}s • Lote {cmp.dailyBatchLimit}/día
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                            <strong style={{ fontSize: '0.8rem', color: '#0F172A' }}>
+                              {cmp.name}
+                            </strong>
+                            {(cmp.senderDisplay || cmp.senderName) && (
+                              <span
+                                style={{
+                                  fontSize: '0.66rem',
+                                  fontWeight: 700,
+                                  padding: '1px 7px',
+                                  borderRadius: '999px',
+                                  background: '#EFF6FF',
+                                  color: '#1D4ED8',
+                                  border: '1px solid #BFDBFE'
+                                }}
+                              >
+                                📱 {cmp.senderName ? `${cmp.senderName} • ` : ''}{cmp.senderDisplay || `+${cmp.senderPhone}`}
+                              </span>
+                            )}
+                          </div>
+                          <div style={{ fontSize: '0.7rem', color: '#64748B', marginTop: '2px' }}>
+                            {cmp.totalContacts} contactos • Enviados {sentCount}/{totalMsgs} • Respuestas {st?.replied || 0} ({replyRate}%) • {cmp.jitterMinSec}s–{cmp.jitterMaxSec}s
                           </div>
                         </div>
-                        <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
+                        <div style={{ display: 'flex', gap: '5px', alignItems: 'center', flexWrap: 'wrap' }}>
+                          <button
+                            type="button"
+                            onClick={() => handleRepeatCampaign(cmp, 'no_reply')}
+                            style={{
+                              padding: '4px 8px',
+                              borderRadius: '6px',
+                              border: '1px solid #A7F3D0',
+                              background: '#ECFDF5',
+                              color: '#047857',
+                              fontSize: '0.7rem',
+                              fontWeight: 800,
+                              cursor: 'pointer'
+                            }}
+                            title="Repetir campaña con los contactos que no respondieron"
+                          >
+                            ↻ Repetir (Sin resp.)
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleRepeatCampaign(cmp, 'all')}
+                            style={{
+                              padding: '4px 8px',
+                              borderRadius: '6px',
+                              border: '1px solid #BFDBFE',
+                              background: '#EFF6FF',
+                              color: '#1D4ED8',
+                              fontSize: '0.7rem',
+                              fontWeight: 700,
+                              cursor: 'pointer'
+                            }}
+                            title="Repetir campaña con toda la audiencia original"
+                          >
+                            Todos
+                          </button>
                           <button
                             type="button"
                             onClick={() => setOutboxCampaignFilter(isFiltered ? 'all' : cmp.id)}
@@ -3150,15 +3879,25 @@ export const TickToolModal: React.FC<TickToolModalProps> = ({
                           </button>
                           <span
                             style={{
-                              fontSize: '0.7rem',
-                              fontWeight: 700,
+                              fontSize: '0.68rem',
+                              fontWeight: 800,
                               padding: '2px 8px',
                               borderRadius: '999px',
-                              background: cmp.status === 'paused' ? '#FEF3C7' : '#ECFDF5',
-                              color: cmp.status === 'paused' ? '#D97706' : '#059669'
+                              background:
+                                cmp.status === 'completed'
+                                  ? '#DBEAFE'
+                                  : cmp.status === 'paused'
+                                  ? '#FEF3C7'
+                                  : '#ECFDF5',
+                              color:
+                                cmp.status === 'completed'
+                                  ? '#1D4ED8'
+                                  : cmp.status === 'paused'
+                                  ? '#D97706'
+                                  : '#059669'
                             }}
                           >
-                            {cmp.status.toUpperCase()}
+                            {cmp.status === 'completed' ? 'FINALIZADA' : cmp.status.toUpperCase()}
                           </span>
                           <button
                             type="button"
@@ -3500,7 +4239,24 @@ export const TickToolModal: React.FC<TickToolModalProps> = ({
                                     href={`https://web.whatsapp.com/send?phone=${item.normalizedPhone}&text=${encodeURIComponent(item.renderedMessage)}`}
                                     target="_blank"
                                     rel="noreferrer"
-                                    onClick={() => updateOutboxItemStatus(item.id, 'dispatched')}
+                                    onClick={() => {
+                                      updateOutboxItemStatus(item.id, 'dispatched');
+                                      addContactConversationEntry({
+                                        phoneNormalized: item.normalizedPhone,
+                                        leadId: item.leadId,
+                                        leadName: item.displayName,
+                                        direction: 'outbound',
+                                        timestamp: Date.now(),
+                                        channel: 'wa_me',
+                                        text: item.renderedMessage,
+                                        campaignId: item.campaignId,
+                                        campaignName: item.campaignName,
+                                        senderUid: currentUserProfile?.uid,
+                                        senderEmail: currentUserProfile?.email,
+                                        senderName: currentUserProfile?.displayName,
+                                        senderPhone: normalizedExpectedPhone
+                                      });
+                                    }}
                                     style={{
                                       padding: '3px 7px',
                                       borderRadius: '6px',
@@ -3514,6 +4270,28 @@ export const TickToolModal: React.FC<TickToolModalProps> = ({
                                     ↗ Enviar
                                   </a>
                                 )}
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setHistoryDrawerContact({
+                                      phoneNormalized: item.normalizedPhone,
+                                      phoneDisplay: item.phone || `+${item.normalizedPhone}`,
+                                      leadName: item.displayName,
+                                      leadId: item.leadId
+                                    })
+                                  }
+                                  style={{
+                                    padding: '3px 6px',
+                                    borderRadius: '6px',
+                                    border: '1px solid #CBD5E1',
+                                    background: '#FFFFFF',
+                                    fontSize: '0.68rem',
+                                    cursor: 'pointer'
+                                  }}
+                                  title="Historial de conversación"
+                                >
+                                  💬
+                                </button>
                                 {item.status !== 'replied' && (
                                   <button
                                     type="button"
@@ -4107,7 +4885,7 @@ export const TickToolModal: React.FC<TickToolModalProps> = ({
                     Origen / Pestaña
                   </label>
                   <select
-                    value={manualTabInput || (selectedOriginTab === '__ALL__' ? (initialSourceTab || 'Expo M (JA)') : selectedOriginTab)}
+                    value={manualTabInput || (selectedOriginTab === '__ALL__' ? (initialSourceTab || VITALITY_DEFAULT_FALLBACK_TAB) : selectedOriginTab)}
                     onChange={(e) => setManualTabInput(e.target.value)}
                     style={{
                       width: '100%',
@@ -4231,16 +5009,17 @@ export const TickToolModal: React.FC<TickToolModalProps> = ({
                 ⚠️
               </div>
               <h3 style={{ fontSize: '18px', fontWeight: 800, color: '#1E293B', marginBottom: '8px' }}>
-                Sesión de WhatsApp incorrecta
+                Sesión de WhatsApp no coincide
               </h3>
               <p style={{ fontSize: '14px', color: '#475569', lineHeight: '1.5', marginBottom: '16px' }}>
-                Estás conectado con un número no autorizado{' '}
-                {waAccountState.connectedNumber ? (
-                  <strong style={{ color: '#DC2626' }}>+{waAccountState.connectedNumber}</strong>
+                Tu navegador tiene abierto WhatsApp Web con el número{' '}
+                {waAccountState.connectedNumber || normalizedConnectedPhone ? (
+                  <strong style={{ color: '#DC2626' }}>+{waAccountState.connectedNumber || normalizedConnectedPhone}</strong>
                 ) : (
-                  <strong style={{ color: '#DC2626' }}>(desconocido / ajeno)</strong>
+                  <strong style={{ color: '#DC2626' }}>(desconocido / distinto)</strong>
                 )}
-                . Cambia al perfil corporativo de Vitality (<strong>942 575 253</strong>) para iniciar la campaña.
+                , pero tu sesión en Vitality está vinculada a{' '}
+                <strong>{effectiveWhatsAppDisplay || `+${normalizedExpectedPhone}`}</strong>.
               </p>
               <div
                 style={{
@@ -4253,24 +5032,21 @@ export const TickToolModal: React.FC<TickToolModalProps> = ({
                 }}
               >
                 <div style={{ fontSize: '12px', fontWeight: 700, color: '#1E40AF', marginBottom: '4px' }}>
-                  🛡️ Perfil Oficial Requerido:
+                  🛡️ Número vinculado a tu sesión ({currentUserProfile?.email || 'Vitality'}):
                 </div>
                 <div style={{ fontSize: '16px', fontWeight: 900, color: '#004D99' }}>
-                  {VITALITY_OFFICIAL_NUMBER_DISPLAY}
+                  {effectiveWhatsAppDisplay || (normalizedExpectedPhone ? `+${normalizedExpectedPhone}` : 'Sin configurar')}
                 </div>
                 <div style={{ fontSize: '11.5px', color: '#64748B', marginTop: '4px' }}>
-                  Abre WhatsApp Web con la cuenta corporativa oficial de Vitality antes de despachar.
+                  Cambia de cuenta en WhatsApp Web o actualiza el número principal de tu sesión para despachar con seguridad.
                 </div>
               </div>
-              <p style={{ fontSize: '12px', color: '#B91C1C', fontWeight: 700, background: '#FEF2F2', padding: '8px 12px', borderRadius: '8px', marginBottom: '18px' }}>
-                🚫 Prohibido terminantemente cualquier envío a través de sesiones personales o de Zentry.
-              </p>
-              <div style={{ display: 'flex', gap: '10px', justifyContent: 'center' }}>
+              <div style={{ display: 'flex', gap: '8px', justifyContent: 'center', flexWrap: 'wrap' }}>
                 <button
                   type="button"
                   onClick={() => setIsUnauthorizedAccountModalOpen(false)}
                   style={{
-                    padding: '9px 18px',
+                    padding: '9px 14px',
                     borderRadius: '8px',
                     border: '1px solid #CBD5E1',
                     background: '#FFFFFF',
@@ -4282,6 +5058,27 @@ export const TickToolModal: React.FC<TickToolModalProps> = ({
                 >
                   Cerrar
                 </button>
+                {onOpenWhatsAppAccountModal && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsUnauthorizedAccountModalOpen(false);
+                      onOpenWhatsAppAccountModal();
+                    }}
+                    style={{
+                      padding: '9px 14px',
+                      borderRadius: '8px',
+                      border: '1px solid #10B981',
+                      background: '#ECFDF5',
+                      color: '#047857',
+                      fontSize: '13px',
+                      fontWeight: 700,
+                      cursor: 'pointer'
+                    }}
+                  >
+                    Cambiar mi número
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => {
@@ -4289,7 +5086,7 @@ export const TickToolModal: React.FC<TickToolModalProps> = ({
                     window.open('https://web.whatsapp.com', '_blank');
                   }}
                   style={{
-                    padding: '9px 20px',
+                    padding: '9px 16px',
                     borderRadius: '8px',
                     border: 'none',
                     background: '#002244',
@@ -4306,6 +5103,21 @@ export const TickToolModal: React.FC<TickToolModalProps> = ({
             </div>
           </div>
         )}
+
+        {/* Cajón canónico de conversaciones 💬 */}
+        <ConversationHistoryDrawer
+          isOpen={Boolean(historyDrawerContact)}
+          onClose={() => setHistoryDrawerContact(null)}
+          phoneNormalized={historyDrawerContact?.phoneNormalized || ''}
+          phoneDisplay={historyDrawerContact?.phoneDisplay || ''}
+          leadName={historyDrawerContact?.leadName || ''}
+          leadId={historyDrawerContact?.leadId}
+          senderUid={currentUserProfile?.uid}
+          senderEmail={currentUserProfile?.email}
+          senderName={currentUserProfile?.displayName || currentUserProfile?.assignedRepName}
+          senderPhone={normalizedExpectedPhone}
+          isDark={isDark}
+        />
 
         {/* Floating Notification Toast */}
         {toastMessage && (
