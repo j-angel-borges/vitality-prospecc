@@ -253,7 +253,16 @@ export const PortalModal: React.FC<PortalModalProps> = ({
     }
   };
 
-  if (!isOpen) return null;
+  const callerEmailLower = (currentUser?.email || '').toLowerCase();
+  const isAdminUser = Boolean(
+    userProfile?.role === 'ultra_admin' ||
+    userProfile?.role === 'superadmin' ||
+    callerEmailLower === 'mipropiadinastia@gmail.com' ||
+    callerEmailLower.includes('r.olaizola') ||
+    callerEmailLower.includes('ricfel')
+  );
+
+  if (!isOpen || !isAdminUser) return null;
 
   return (
     <div
@@ -450,7 +459,7 @@ export const PortalModal: React.FC<PortalModalProps> = ({
                 <div>
                   <h3 style={{ margin: 0, fontSize: '0.98rem', fontWeight: 700 }}>Equipo Comercial & Asesores</h3>
                   <p style={{ margin: '3px 0 0', fontSize: '0.8rem', color: isDark ? '#94A3B8' : '#64748B' }}>
-                    Ambos superadministradores (Ric y Jose Angel) pueden inspeccionar y entrar a los leads de los demás.
+                    Los administradores (SuperAdmin y Ultra Admin) pueden inspeccionar y entrar a los leads de todos los vendedores.
                   </p>
                 </div>
                 <div
@@ -532,7 +541,7 @@ export const PortalModal: React.FC<PortalModalProps> = ({
                   </button>
                 </div>
 
-                {/* Card Jangel (SuperAdmin) */}
+                {/* Card Jangel (Vendedor) */}
                 <div
                   style={{
                     padding: '16px',
@@ -558,11 +567,11 @@ export const PortalModal: React.FC<PortalModalProps> = ({
                         fontWeight: 700,
                         padding: '2px 8px',
                         borderRadius: '999px',
-                        background: '#DBEAFE',
-                        color: '#1D4ED8'
+                        background: isDark ? '#334155' : '#F1F5F9',
+                        color: isDark ? '#CBD5E1' : '#475569'
                       }}
                     >
-                      SuperAdmin
+                      Vendedor
                     </span>
                   </div>
                   <h4 style={{ margin: '0 0 4px', fontSize: '0.96rem', fontWeight: 700 }}>Jangel</h4>

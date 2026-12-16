@@ -44,6 +44,7 @@ import {
   logoutUser,
   getUserProfile,
   getAllCrmUsers,
+  updateUserProfile,
   getStoredAccessToken,
   setStoredAccessToken,
   handleRedirectAuth
@@ -1773,19 +1774,13 @@ export const VitalityAdmin: React.FC<Props> = ({ leads, onClose, onUpdateLead, o
   const [showRepModal, setShowRepModal] = useState<boolean>(false);
   const [isPortalOpen, setIsPortalOpen] = useState<boolean>(false);
 
-  // Rol estricto para acceso al Portal: solo Ric, Jose Angel y SuperAdmin (o UltraAdmin)
+  // Rol estricto para acceso al Portal: solo SuperAdmin (Ric) y UltraAdmin (mipropiadinastia@gmail.com)
+  // jangelborges@gmail.com es cuenta de vendedor (sales_rep) y NO tiene acceso al Portal
   const isPortalAuthorized = Boolean(
     userProfile?.role === 'ultra_admin' ||
     userProfile?.role === 'superadmin' ||
-    selectedRep === 'Ric' ||
-    selectedRep === 'Ricfel' ||
-    selectedRep === 'Jose Angel' ||
-    userProfile?.assignedRepName === 'Ric' ||
-    userProfile?.assignedRepName === 'Ricfel' ||
-    userProfile?.assignedRepName === 'Jose Angel' ||
     currentUser?.email?.toLowerCase().includes('r.olaizola') ||
     currentUser?.email?.toLowerCase().includes('ricfel') ||
-    currentUser?.email?.toLowerCase().includes('jangelborges') ||
     currentUser?.email === 'mipropiadinastia@gmail.com'
   );
 
@@ -1824,6 +1819,7 @@ export const VitalityAdmin: React.FC<Props> = ({ leads, onClose, onUpdateLead, o
   // New tab inline creator state
   const [isAddingTab, setIsAddingTab] = useState<boolean>(false);
   const [newTabInput, setNewTabInput] = useState<string>('');
+  const [sessionCreatedTabs, setSessionCreatedTabs] = useState<string[]>([]);
 
   // Tick Tool (Campañas WhatsApp) Checkbox Selection State
   const [selectedLeadIds, setSelectedLeadIds] = useState<string[]>([]);
@@ -1993,11 +1989,25 @@ export const VitalityAdmin: React.FC<Props> = ({ leads, onClose, onUpdateLead, o
       setIsAddingTab(false);
       return;
     }
-    const updated = await addCloudTab(trimmed);
-    setSheetTabs(updated);
-    handleSelectTab(trimmed);
-    setNewTabInput('');
-    setIsAddingTab(false);
+    try {
+      const updated = await addCloudTab(trimmed);
+      setSheetTabs(updated);
+      setSessionCreatedTabs((prev) => Array.from(new Set([...prev, trimmed])));
+
+      // Si el usuario tiene assignedTabs o es vendedor, persistir la pestaña en su perfil para que no desaparezca aunque esté vacía
+      if (currentUser?.uid && userProfile && userProfile.role === 'sales_rep') {
+        const nextAssigned = Array.from(new Set([...(userProfile.assignedTabs || []), trimmed]));
+        updateUserProfile(currentUser.uid, { assignedTabs: nextAssigned }).catch(() => {});
+      }
+
+      handleSelectTab(trimmed);
+    } catch (err) {
+      console.warn('Error creando pestaña:', err);
+      alert('No se pudo crear la pestaña. Intenta nuevamente.');
+    } finally {
+      setNewTabInput('');
+      setIsAddingTab(false);
+    }
   };
 
   // Delete sheet tab from cloud
@@ -2359,9 +2369,12 @@ export const VitalityAdmin: React.FC<Props> = ({ leads, onClose, onUpdateLead, o
       const repName = (userProfile.assignedRepName || '').trim().toLowerCase();
       const isJangelAccount = isJangelIdentity(repName) || isJangelIdentity(disp);
 
-      // Cualquier cuenta de vendedor (Sami, Marce, u otro asesor comercial): solo ve sus pestañas con leads asignados
+      // Cualquier cuenta de vendedor (Sami, Marce, u otro asesor comercial): ve sus pestañas con leads asignados + pestañas asignadas/creadas por él
       if (!isJangelAccount) {
-        return getSellerAssignedTabs(repName || disp, disp, currentUser.uid);
+        const sellerTabs = getSellerAssignedTabs(repName || disp, disp, currentUser.uid);
+        const ownAssigned = (userProfile.assignedTabs || []).filter((t) => t && t !== 'simul' && sheetTabs.includes(t));
+        const ownCreated = sessionCreatedTabs.filter((t) => t && t !== 'simul');
+        return Array.from(new Set([...sellerTabs, ...ownAssigned, ...ownCreated]));
       }
 
       if (leadCategoryView === 'reclutas') {
@@ -2383,16 +2396,21 @@ export const VitalityAdmin: React.FC<Props> = ({ leads, onClose, onUpdateLead, o
           categoryLeads
             .filter((l) => {
               const rep = ((l as any).assignedRep || (l as any).salesRep || '').trim().toLowerCase();
-              return rep !== '' && (rep === disp || rep === repName);
+              return rep !== '' && isJangelIdentity(rep);
             })
             .map((l) => getLeadSheetTab(l))
             .filter((t) => t && t !== 'simul')
         )
       );
-      const myTabs = userProfile.assignedTabs && userProfile.assignedTabs.length > 0
-        ? userProfile.assignedTabs
-        : sheetTabs.filter(tab => tab.toLowerCase().includes(disp || '___'));
-      return Array.from(new Set([...myTabs, ...myLeadTabs])).filter(tab => tab !== 'simul');
+      const jangelBaseTabs = sheetTabs.filter(
+        (tab) =>
+          tab !== 'simul' &&
+          tab !== 'Mod Avcn (R)' &&
+          tab !== 'Clientes' &&
+          !tab.toLowerCase().includes('ric')
+      );
+      const ownCreated = sessionCreatedTabs.filter((t) => t && t !== 'simul');
+      return Array.from(new Set([...jangelBaseTabs, ...myLeadTabs, ...ownCreated])).filter((tab) => tab !== 'simul');
     }
 
     if (selectedRep && selectedRep !== 'ALL' && !isRicIdentity(selectedRep) && !isJangelIdentity(selectedRep)) {
@@ -2416,7 +2434,7 @@ export const VitalityAdmin: React.FC<Props> = ({ leads, onClose, onUpdateLead, o
       }
       return true; // 'ALL' (UltraAdmin y vista Consolidada)
     });
-  }, [sheetTabs, recCustomTabs, allRecTabs, selectedRep, leadCategoryView, currentUser, userProfile, categoryLeads]);
+  }, [sheetTabs, recCustomTabs, allRecTabs, selectedRep, leadCategoryView, currentUser, userProfile, categoryLeads, sessionCreatedTabs]);
 
   // Si en vista de vendedor (Sami/Marce u otro vendedor) la pestaña activa no tiene leads asignados, mover a la primera disponible o a '__ALL__'
   useEffect(() => {
@@ -5978,7 +5996,7 @@ export const VitalityAdmin: React.FC<Props> = ({ leads, onClose, onUpdateLead, o
     />
 
     <PortalModal
-      isOpen={isPortalOpen}
+      isOpen={isPortalOpen && isPortalAuthorized}
       onClose={() => setIsPortalOpen(false)}
       currentUser={currentUser}
       userProfile={userProfile}
